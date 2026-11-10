@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Outfit", "Avenir Next", "Segoe UI", sans-serif;
+  --color-bg: #000000;
+  --color-fg: #ffffff;
+  --color-muted: #929292;
+  --color-card: #353535;
+  --color-nav: #151515;
+  --color-line: #2c2c2c;
+  --color-sun: #ffdf00;
+  --color-cream: #fcfaf5;
+  --color-cream-fg: #161616;
+  --color-peach: #f3c3a4;
+  --color-lilac: #d4c2f3;
+  --color-mint: #b7e3c6;
+  --color-sky: #b9d6f6;
+  --color-blush: #f3b7c6;
+  --color-danger: #ff5c5c;
+  --color-ink: #141414;
+  --color-on-photo: #ffffff;
+  --radius-card: 2rem;
+  --radius-tile: 1.75rem;
+}
+
+html.theme-light {
+  --color-bg: #f4f1ea;
+  --color-fg: #141414;
+  --color-muted: #6d6a64;
+  --color-card: #e6e1d6;
+  --color-nav: #fffdf8;
+  --color-line: #ddd6c8;
+  --color-cream: #161616;
+  --color-cream-fg: #fcfaf5;
+  background: #f4f1ea;
+}
+
+@layer base {
+  html {
+    background: #000000;
+  }
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    font-family: var(--font-sans);
+    background: transparent;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-sun);
+    outline-offset: 2px;
+  }
+}
+
+.frame-tall {
+  aspect-ratio: 4 / 5;
+}
+.frame-card {
+  aspect-ratio: 3 / 4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,21 @@
+R_DEF: Internal format may change without notice
+local
+color black
+color ink
+color sun
+drawable ic_launcher
+drawable ic_launcher_fg
+drawable ic_stat
+drawable widget_bg
+font outfit
+id caption
+id photo
+id root
+layout widget_photo
+string app_name
+string widget_desc
+string widget_name
+string widget_photo
+style Theme.Emigo
+xml emigo_widget_info
+xml file_paths

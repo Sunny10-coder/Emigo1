@@ -1,0 +1,785 @@
+package app.emigo
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import androidx.exifinterface.media.ExifInterface
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+
+data class Profile(
+    val name: String,
+    val username: String,
+    val bio: String,
+    val code: String,
+    val avatar: String?,
+    val notifications: Boolean,
+    val light: Boolean,
+    val discoverable: Boolean,
+    val requestsOpen: Boolean,
+)
+
+data class Friend(
+    val id: String,
+    val name: String,
+    val username: String,
+    val sample: Boolean,
+    val unread: Boolean,
+)
+
+data class Moment(
+    val id: String,
+    val authorId: String,
+    val path: String,
+    val caption: String,
+    val at: Long,
+    val reaction: String,
+)
+
+data class Memory(val id: String, val path: String, val caption: String, val at: Long)
+
+data class Msg(
+    val id: String,
+    val friendId: String,
+    val mine: Boolean,
+    val text: String,
+    val image: String?,
+    val at: Long,
+    val read: Boolean,
+)
+
+data class Note(
+    val id: String,
+    val title: String,
+    val body: String,
+    val at: Long,
+    val href: String,
+    val read: Boolean,
+)
+
+data class Ask(
+    val id: String,
+    val friendId: String,
+    val prompt: String,
+    val photo: String?,
+    val at: Long,
+)
+
+data class Poll(
+    val id: String,
+    val friendId: String,
+    val a: String,
+    val b: String,
+    val theirs: String?,
+    val at: Long,
+)
+
+data class Together(
+    val id: String,
+    val friendId: String,
+    val mine: String?,
+    val theirs: String?,
+    val at: Long,
+)
+
+data class Blocked(val id: String, val name: String, val username: String)
+
+data class WidgetSlot(val id: Int, val friendId: String?)
+
+data class Model(
+    val profile: Profile? = null,
+    val friends: List<Friend> = emptyList(),
+    val moments: List<Moment> = emptyList(),
+    val memories: List<Memory> = emptyList(),
+    val messages: List<Msg> = emptyList(),
+    val notes: List<Note> = emptyList(),
+    val asks: List<Ask> = emptyList(),
+    val polls: List<Poll> = emptyList(),
+    val togethers: List<Together> = emptyList(),
+    val blocked: List<Blocked> = emptyList(),
+    val widgets: List<WidgetSlot> = emptyList(),
+    val widgetNames: Boolean = true,
+    val widgetFit: Boolean = false,
+    val assetCursor: Int = 0,
+    val feedback: List<String> = emptyList(),
+)
+
+fun Model.friend(id: String) = friends.find { it.id == id }
+
+fun Model.latestFrom(authorId: String) = moments.filter { it.authorId == authorId }.maxByOrNull { it.at }
+
+fun Model.incoming() = moments.filter { moment ->
+    moment.authorId != "me" && friends.any { it.id == moment.authorId }
+}.sortedByDescending { it.at }
+
+fun Model.widgetMoment(slot: WidgetSlot): Moment? {
+    val pool = incoming()
+    val filtered = slot.friendId?.let { id -> pool.filter { it.authorId == id } } ?: pool
+    return filtered.maxByOrNull { it.at }
+}
+
+fun relTime(at: Long): String {
+    val delta = System.currentTimeMillis() - at
+    if (delta < 60_000) return "Just now"
+    if (delta < 3_600_000) return "${delta / 60_000}m"
+    if (delta < 86_400_000) return "${delta / 3_600_000}h"
+    if (delta < 7 * 86_400_000) return "${delta / 86_400_000}d"
+    val days = java.util.Calendar.getInstance().apply { timeInMillis = at }
+    return "${days.get(java.util.Calendar.MONTH) + 1}/${days.get(java.util.Calendar.DAY_OF_MONTH)}"
+}
+
+private val ASSETS = listOf("cafe.jpg", "dusk.jpg", "window.jpg", "friends.jpg")
+
+class Store(private val app: Context) {
+    private val root = File(app.filesDir, "emigo").apply { mkdirs() }
+    private val media = File(root, "media").apply { mkdirs() }
+    private val file = File(root, "state.json")
+    val state = MutableStateFlow(readFile())
+
+    fun update(widgets: Boolean = true, block: (Model) -> Model) {
+        synchronized(this) {
+            val prev = state.value
+            val next = block(prev)
+            val used = referenced(next)
+            referenced(prev).filter { it !in used }.forEach { path -> File(path).delete() }
+            write(next)
+            state.value = next
+        }
+        if (widgets) Widgets.refresh(app)
+    }
+
+    fun reset() {
+        synchronized(this) {
+            media.listFiles()?.forEach { it.delete() }
+            file.delete()
+            state.value = Model()
+        }
+        Widgets.refresh(app)
+    }
+
+    fun createProfile(name: String, username: String, bio: String) {
+        val clean = username.lowercase().filter { it.isLetterOrDigit() || it == '_' }.take(16)
+        require(name.isNotBlank()) { "Add your name." }
+        require(clean.length >= 3) { "Username needs at least 3 letters." }
+        update(widgets = false) {
+            it.copy(
+                profile = Profile(
+                    name = name.trim().take(40),
+                    username = clean,
+                    bio = bio.trim().take(160),
+                    code = inviteCode(),
+                    avatar = null,
+                    notifications = true,
+                    light = false,
+                    discoverable = true,
+                    requestsOpen = true,
+                ),
+            )
+        }
+    }
+
+    fun saveProfile(name: String, username: String, bio: String) {
+        val current = state.value.profile ?: return
+        val clean = username.lowercase().filter { it.isLetterOrDigit() || it == '_' }.take(16)
+        require(name.isNotBlank()) { "Add your name." }
+        require(clean.length >= 3) { "Username needs at least 3 letters." }
+        update(widgets = false) {
+            it.copy(profile = current.copy(name = name.trim().take(40), username = clean, bio = bio.trim().take(160)))
+        }
+    }
+
+    fun setAvatar(path: String) {
+        val current = state.value.profile ?: return
+        update(widgets = false) { it.copy(profile = current.copy(avatar = path)) }
+    }
+
+    fun setNotifications(on: Boolean) = update(widgets = false) { m ->
+        m.copy(profile = m.profile?.copy(notifications = on))
+    }
+
+    fun setLight(on: Boolean) = update(widgets = false) { m ->
+        m.copy(profile = m.profile?.copy(light = on))
+    }
+
+    fun setDiscoverable(on: Boolean) = update(widgets = false) { m ->
+        m.copy(profile = m.profile?.copy(discoverable = on))
+    }
+
+    fun setRequestsOpen(on: Boolean) = update(widgets = false) { m ->
+        m.copy(profile = m.profile?.copy(requestsOpen = on))
+    }
+
+    fun setWidgetChrome(names: Boolean, fit: Boolean) = update {
+        it.copy(widgetNames = names, widgetFit = fit)
+    }
+
+    fun setWidgetFriend(widgetId: Int, friendId: String?) = update {
+        val slots = it.widgets.filter { slot -> slot.id != widgetId } + WidgetSlot(widgetId, friendId)
+        it.copy(widgets = slots)
+    }
+
+    fun removeWidget(widgetId: Int) = update(widgets = false) {
+        it.copy(widgets = it.widgets.filter { slot -> slot.id != widgetId })
+    }
+
+    fun addSampleCircle(): String {
+        if (state.value.friends.any { it.sample }) return "The sample circle is already here."
+        val defs = listOf(
+            Triple("maya", "Maya", "The cafe light is doing its thing."),
+            Triple("omar", "Omar", "Dusk from the walk home."),
+            Triple("lina", "Lina", "Window, just now."),
+        )
+        update { start ->
+            var cursor = start.assetCursor
+            val friends = start.friends.toMutableList()
+            val moments = start.moments.toMutableList()
+            val messages = start.messages.toMutableList()
+            defs.forEachIndexed { index, (id, name, caption) ->
+                val path = copyAsset(ASSETS[cursor % ASSETS.size])
+                cursor += 1
+                friends += Friend(id, name, id, sample = true, unread = true)
+                moments += Moment(nid(), id, path, caption, System.currentTimeMillis() - (index + 1) * 3_600_000L, "")
+                messages += Msg(nid(), id, false, "Hey, it's $name.", null, System.currentTimeMillis() - 86_400_000L, false)
+            }
+            val note = Note(nid(), "Your circle is here", "Maya, Omar, and Lina sent a photo.", System.currentTimeMillis(), "home", false)
+            start.copy(
+                friends = friends,
+                moments = moments,
+                messages = messages,
+                notes = listOf(note) + start.notes,
+                assetCursor = cursor,
+            )
+        }
+        return "Maya, Omar, and Lina are in."
+    }
+
+    fun addByCode(raw: String): String {
+        val code = raw.trim()
+        val me = state.value.profile ?: return "Create your profile first."
+        if (code.equals(me.code, true)) return "That's your code."
+        val known = when (code.uppercase()) {
+            "MAYA" -> Triple("maya", "Maya", "maya")
+            "OMAR" -> Triple("omar", "Omar", "omar")
+            "LINA" -> Triple("lina", "Lina", "lina")
+            else -> null
+        }
+        if (known != null) return addKnown(known.first, known.second, known.third, sample = true)
+        if (!me.requestsOpen && !me.discoverable) return "Invites are limited to people with your code."
+        val username = code.lowercase().filter { it.isLetterOrDigit() || it == '_' }.take(16)
+        if (username.length < 3) return "That code is too short."
+        return addKnown(username, username.replaceFirstChar { it.uppercase() }, username, sample = false)
+    }
+
+    fun addCustom(name: String, username: String): String {
+        val clean = username.lowercase().filter { it.isLetterOrDigit() || it == '_' }.take(16)
+        if (name.isBlank() || clean.length < 3) return "Add a name and a username."
+        return addKnown(clean, name.trim().take(40), clean, sample = false)
+    }
+
+    private fun addKnown(id: String, name: String, username: String, sample: Boolean): String {
+        if (state.value.blocked.any { it.id == id }) return "Unblock @$username first."
+        if (state.value.friends.any { it.id == id }) return "$name is already here."
+        update { m ->
+            var cursor = m.assetCursor
+            val moments = m.moments.toMutableList()
+            val messages = m.messages.toMutableList()
+            if (sample) {
+                val path = copyAsset(ASSETS[cursor % ASSETS.size])
+                cursor += 1
+                moments += Moment(nid(), id, path, "Newest photo", System.currentTimeMillis(), "")
+                messages += Msg(nid(), id, false, "Hey, it's $name.", null, System.currentTimeMillis(), false)
+            }
+            m.copy(
+                friends = m.friends + Friend(id, name, username, sample, unread = sample),
+                moments = moments,
+                messages = messages,
+                assetCursor = cursor,
+                notes = listOf(Note(nid(), "Friend added", name, System.currentTimeMillis(), "album:$id", false)) + m.notes,
+            )
+        }
+        return "Added $name."
+    }
+
+    fun unfriend(id: String) {
+        val name = state.value.friend(id)?.name ?: "Friend"
+        update { m ->
+            m.copy(
+                friends = m.friends.filter { it.id != id },
+                moments = m.moments.filter { it.authorId != id },
+                messages = m.messages.filter { it.friendId != id },
+                asks = m.asks.filter { it.friendId != id },
+                polls = m.polls.filter { it.friendId != id },
+                togethers = m.togethers.filter { it.friendId != id },
+            )
+        }
+        Notifier.show(app, "Removed $name", "Their photos left your widget.", "home", "", "")
+    }
+
+    fun block(id: String) {
+        val friend = state.value.friend(id) ?: return
+        update { m ->
+            m.copy(
+                friends = m.friends.filter { it.id != id },
+                moments = m.moments.filter { it.authorId != id },
+                messages = m.messages.filter { it.friendId != id },
+                asks = m.asks.filter { it.friendId != id },
+                polls = m.polls.filter { it.friendId != id },
+                togethers = m.togethers.filter { it.friendId != id },
+                blocked = listOf(Blocked(friend.id, friend.name, friend.username)) + m.blocked.filter { it.id != id },
+            )
+        }
+    }
+
+    fun unblock(id: String) = update(widgets = false) { m ->
+        m.copy(blocked = m.blocked.filter { it.id != id })
+    }
+
+    fun importBytes(bytes: ByteArray): String = saveBitmap(decodePhoto(bytes))
+
+    fun saveBitmap(bitmap: Bitmap): String {
+        val file = File(media, "${nid()}.jpg")
+        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+        if (!bitmap.isRecycled) bitmap.recycle()
+        return file.absolutePath
+    }
+
+    fun shareIncoming(path: String, friendId: String, caption: String): String {
+        val friend = state.value.friend(friendId) ?: return ""
+        val id = nid()
+        update { m ->
+            m.copy(
+                moments = listOf(Moment(id, friendId, path, caption, System.currentTimeMillis(), "")) + m.moments,
+                friends = m.friends.map { if (it.id == friendId) it.copy(unread = true) else it },
+                notes = listOf(
+                    Note(nid(), "${friend.name} shared a photo", caption.ifBlank { "New moment" }, System.currentTimeMillis(), "moment:$id", false),
+                ) + m.notes,
+            )
+        }
+        notifyPhoto(friend.name, caption, id)
+        return id
+    }
+
+    fun sendPhoto(path: String, friendIds: List<String>, caption: String) {
+        if (friendIds.isEmpty()) return
+        update(widgets = false) { m ->
+            val moment = Moment(nid(), "me", path, caption, System.currentTimeMillis(), "")
+            val lines = friendIds.map { friendId ->
+                Msg(nid(), friendId, true, caption.ifBlank { "Sent a photo" }, path, System.currentTimeMillis(), true)
+            }
+            m.copy(moments = listOf(moment) + m.moments, messages = lines + m.messages)
+        }
+    }
+
+    fun saveMemory(path: String, caption: String) {
+        update(widgets = false) { m ->
+            m.copy(memories = listOf(Memory(nid(), path, caption, System.currentTimeMillis())) + m.memories)
+        }
+    }
+
+    fun deleteMemory(id: String) = update(widgets = false) { m ->
+        m.copy(memories = m.memories.filter { it.id != id })
+    }
+
+    fun deleteMoment(id: String) = update { m ->
+        m.copy(moments = m.moments.filter { it.id != id })
+    }
+
+    fun react(id: String) = update(widgets = false) { m ->
+        m.copy(moments = m.moments.map { if (it.id == id) it.copy(reaction = if (it.reaction.isBlank()) "♥" else "") else it })
+    }
+
+    fun markFriendRead(id: String) = update(widgets = false) { m ->
+        m.copy(friends = m.friends.map { if (it.id == id) it.copy(unread = false) else it })
+    }
+
+    fun sendChat(friendId: String, text: String) {
+        val clean = text.trim().take(500)
+        if (clean.isEmpty()) return
+        update(widgets = false) { m ->
+            m.copy(messages = listOf(Msg(nid(), friendId, true, clean, null, System.currentTimeMillis(), true)) + m.messages)
+        }
+    }
+
+    fun sendChatImage(friendId: String, path: String) {
+        update(widgets = false) { m ->
+            m.copy(messages = listOf(Msg(nid(), friendId, true, "", path, System.currentTimeMillis(), true)) + m.messages)
+        }
+    }
+
+    fun markThreadRead(friendId: String) = update(widgets = false) { m ->
+        m.copy(messages = m.messages.map { if (it.friendId == friendId) it.copy(read = true) else it })
+    }
+
+    fun sampleReply(friendId: String) {
+        val friend = state.value.friend(friendId) ?: return
+        if (!friend.sample) return
+        update(widgets = false) { m ->
+            m.copy(
+                messages = listOf(Msg(nid(), friendId, false, "Got it.", null, System.currentTimeMillis(), false)) + m.messages,
+            )
+        }
+        if (state.value.profile?.notifications != false) {
+            Notifier.show(app, friend.name, "Got it.", "thread", "friendId", friendId)
+        }
+    }
+
+    fun sendAsk(friendId: String, prompt: String): String {
+        val id = nid()
+        update(widgets = false) { m ->
+            m.copy(asks = listOf(Ask(id, friendId, prompt.trim().take(180), null, System.currentTimeMillis())) + m.asks)
+        }
+        return id
+    }
+
+    fun fulfillAsk(id: String) {
+        val ask = state.value.asks.find { it.id == id } ?: return
+        if (ask.photo != null) return
+        val friend = state.value.friend(ask.friendId) ?: return
+        if (!friend.sample) return
+        val path = takeAsset()
+        val momentId = nid()
+        update { m ->
+            m.copy(
+                asks = m.asks.map { if (it.id == id) it.copy(photo = path) else it },
+                moments = listOf(Moment(momentId, friend.id, path, ask.prompt, System.currentTimeMillis(), "")) + m.moments,
+                friends = m.friends.map { if (it.id == friend.id) it.copy(unread = true) else it },
+                notes = listOf(Note(nid(), "${friend.name} sent a photo", ask.prompt, System.currentTimeMillis(), "moment:$momentId", false)) + m.notes,
+            )
+        }
+        notifyPhoto(friend.name, ask.prompt, momentId)
+    }
+
+    fun sendPing(friendId: String) {
+        val friend = state.value.friend(friendId) ?: return
+        update(widgets = false) { m ->
+            m.copy(
+                messages = listOf(Msg(nid(), friendId, true, "Ping", null, System.currentTimeMillis(), true)) + m.messages,
+                notes = listOf(Note(nid(), "You pinged ${friend.name}", "A small nudge.", System.currentTimeMillis(), "thread:$friendId", true)) + m.notes,
+            )
+        }
+    }
+
+    fun pong(friendId: String) {
+        val friend = state.value.friend(friendId) ?: return
+        if (!friend.sample) return
+        update(widgets = false) { m ->
+            m.copy(
+                messages = listOf(Msg(nid(), friendId, false, "Pinged you.", null, System.currentTimeMillis(), false)) + m.messages,
+                notes = listOf(Note(nid(), "${friend.name} pinged you", "Tap to open the chat.", System.currentTimeMillis(), "thread:$friendId", false)) + m.notes,
+            )
+        }
+        if (state.value.profile?.notifications != false) {
+            Notifier.show(app, friend.name, "Pinged you.", "thread", "friendId", friendId)
+        }
+    }
+
+    fun sendPoll(friendId: String, a: String, b: String): String {
+        val id = nid()
+        update(widgets = false) { m ->
+            m.copy(polls = listOf(Poll(id, friendId, a.trim().take(40), b.trim().take(40), null, System.currentTimeMillis())) + m.polls)
+        }
+        return id
+    }
+
+    fun fulfillPoll(id: String) {
+        val poll = state.value.polls.find { it.id == id } ?: return
+        if (poll.theirs != null) return
+        val friend = state.value.friend(poll.friendId) ?: return
+        if (!friend.sample) return
+        val pick = if ((poll.a.length + poll.b.length) % 2 == 0) "a" else "b"
+        val label = if (pick == "a") poll.a else poll.b
+        update(widgets = false) { m ->
+            m.copy(
+                polls = m.polls.map { if (it.id == id) it.copy(theirs = pick) else it },
+                notes = listOf(Note(nid(), "${friend.name} picked", label, System.currentTimeMillis(), "poll:$id", false)) + m.notes,
+            )
+        }
+        if (state.value.profile?.notifications != false) {
+            Notifier.show(app, friend.name, "Picked $label", "poll", "pollId", id)
+        }
+    }
+
+    fun startTogether(friendId: String): String {
+        val existing = state.value.togethers.find { it.friendId == friendId && it.mine == null }
+        if (existing != null) return existing.id
+        val friend = state.value.friend(friendId) ?: return ""
+        val id = nid()
+        val theirs = if (friend.sample) takeAsset() else null
+        update(widgets = false) { m ->
+            m.copy(togethers = listOf(Together(id, friendId, null, theirs, System.currentTimeMillis())) + m.togethers)
+        }
+        return id
+    }
+
+    fun completeTogether(id: String, path: String) {
+        val item = state.value.togethers.find { it.id == id } ?: return
+        val friend = state.value.friend(item.friendId)
+        update { m ->
+            val moments = m.moments.toMutableList()
+            var notes = m.notes
+            item.theirs?.let { theirs ->
+                val momentId = nid()
+                moments.add(0, Moment(momentId, item.friendId, theirs, "Together", System.currentTimeMillis(), ""))
+                notes = listOf(Note(nid(), "Together with ${friend?.name ?: "them"}", "Both photos are in.", System.currentTimeMillis(), "together:$id", false)) + notes
+            }
+            m.copy(
+                togethers = m.togethers.map { if (it.id == id) it.copy(mine = path) else it },
+                moments = moments,
+                friends = m.friends.map { if (it.id == item.friendId) it.copy(unread = true) else it },
+                notes = notes,
+            )
+        }
+    }
+
+    fun cancelTogether(id: String) = update { m ->
+        m.copy(togethers = m.togethers.filter { it.id != id })
+    }
+
+    fun saveDoodle(bitmap: Bitmap, friendId: String): String {
+        val path = saveBitmap(bitmap)
+        return shareIncoming(path, friendId, "Doodle")
+    }
+
+    fun receiveNextSample(): String {
+        val samples = state.value.friends.filter { it.sample }
+        if (samples.isEmpty()) return "Add the sample circle first."
+        val friend = samples.minByOrNull { friend ->
+            state.value.latestFrom(friend.id)?.at ?: 0L
+        } ?: return "Add the sample circle first."
+        val path = takeAsset()
+        val id = shareIncoming(path, friend.id, "A new moment")
+        return if (id.isBlank()) "Couldn't update." else "${friend.name} shared a new photo."
+    }
+
+    fun readNotes() = update(widgets = false) { m -> m.copy(notes = m.notes.map { it.copy(read = true) }) }
+
+    fun addFeedback(text: String) {
+        val clean = text.trim().take(500)
+        if (clean.isEmpty()) return
+        update(widgets = false) { it.copy(feedback = listOf(clean) + it.feedback) }
+    }
+
+    fun release(path: String) {
+        synchronized(this) {
+            if (path !in referenced(state.value)) File(path).delete()
+        }
+    }
+
+    fun exportJson(): String {
+        val m = state.value
+        return JSONObject().apply {
+            put("profile", m.profile?.let { profileJson(it) } ?: JSONObject.NULL)
+            put("friends", JSONArray(m.friends.map { friendJson(it) }))
+            put("moments", JSONArray(m.moments.map { JSONObject().put("author", it.authorId).put("caption", it.caption).put("at", it.at) }))
+            put("memories", m.memories.size)
+            put("note", "Photos stay on this phone and are not included.")
+        }.toString(2)
+    }
+
+    private fun notifyPhoto(name: String, caption: String, momentId: String) {
+        if (state.value.profile?.notifications == false) return
+        Notifier.show(app, name, caption.ifBlank { "Shared a photo" }, "moment", "momentId", momentId)
+    }
+
+    private fun takeAsset(): String {
+        var path = ""
+        update(widgets = false) { m ->
+            path = copyAsset(ASSETS[m.assetCursor % ASSETS.size])
+            m.copy(assetCursor = m.assetCursor + 1)
+        }
+        return path
+    }
+
+    private fun copyAsset(name: String): String {
+        val out = File(media, "${nid()}.jpg")
+        app.assets.open(name).use { input -> FileOutputStream(out).use { input.copyTo(it) } }
+        return out.absolutePath
+    }
+
+    private fun referenced(m: Model): Set<String> {
+        val paths = mutableSetOf<String>()
+        m.profile?.avatar?.let(paths::add)
+        m.moments.forEach { paths.add(it.path) }
+        m.memories.forEach { paths.add(it.path) }
+        m.messages.forEach { it.image?.let(paths::add) }
+        m.asks.forEach { it.photo?.let(paths::add) }
+        m.togethers.forEach {
+            it.mine?.let(paths::add)
+            it.theirs?.let(paths::add)
+        }
+        return paths
+    }
+
+    private fun readFile(): Model {
+        if (!file.exists()) return Model()
+        return try {
+            parse(JSONObject(file.readText()))
+        } catch (_: Exception) {
+            Model()
+        }
+    }
+
+    private fun write(model: Model) {
+        file.writeText(dump(model).toString())
+    }
+
+    private fun dump(m: Model) = JSONObject().apply {
+        put("v", 1)
+        put("profile", m.profile?.let { profileJson(it) } ?: JSONObject.NULL)
+        put("friends", JSONArray(m.friends.map { friendJson(it) }))
+        put("moments", JSONArray(m.moments.map { momentJson(it) }))
+        put("memories", JSONArray(m.memories.map { memoryJson(it) }))
+        put("messages", JSONArray(m.messages.map { msgJson(it) }))
+        put("notes", JSONArray(m.notes.map { noteJson(it) }))
+        put("asks", JSONArray(m.asks.map { askJson(it) }))
+        put("polls", JSONArray(m.polls.map { pollJson(it) }))
+        put("togethers", JSONArray(m.togethers.map { togetherJson(it) }))
+        put("blocked", JSONArray(m.blocked.map { JSONObject().put("id", it.id).put("name", it.name).put("username", it.username) }))
+        put("widgets", JSONArray(m.widgets.map { JSONObject().put("id", it.id).put("friendId", it.friendId ?: JSONObject.NULL) }))
+        put("widgetNames", m.widgetNames)
+        put("widgetFit", m.widgetFit)
+        put("assetCursor", m.assetCursor)
+        put("feedback", JSONArray(m.feedback))
+    }
+
+    private fun parse(json: JSONObject): Model {
+        val profile = json.optJSONObject("profile")?.let {
+            Profile(
+                it.optString("name"),
+                it.optString("username"),
+                it.optString("bio"),
+                it.optString("code"),
+                it.optString("avatar").ifBlank { null },
+                it.optBoolean("notifications", true),
+                it.optBoolean("light", false),
+                it.optBoolean("discoverable", true),
+                it.optBoolean("requestsOpen", true),
+            )
+        }
+        return Model(
+            profile = profile,
+            friends = json.optJSONArray("friends").objects().map {
+                Friend(it.getString("id"), it.optString("name"), it.optString("username"), it.optBoolean("sample"), it.optBoolean("unread"))
+            },
+            moments = json.optJSONArray("moments").objects().map {
+                Moment(it.getString("id"), it.optString("authorId"), it.optString("path"), it.optString("caption"), it.optLong("at"), it.optString("reaction"))
+            },
+            memories = json.optJSONArray("memories").objects().map {
+                Memory(it.getString("id"), it.optString("path"), it.optString("caption"), it.optLong("at"))
+            },
+            messages = json.optJSONArray("messages").objects().map {
+                Msg(it.getString("id"), it.optString("friendId"), it.optBoolean("mine"), it.optString("text"), it.optString("image").ifBlank { null }, it.optLong("at"), it.optBoolean("read"))
+            },
+            notes = json.optJSONArray("notes").objects().map {
+                Note(it.getString("id"), it.optString("title"), it.optString("body"), it.optLong("at"), it.optString("href"), it.optBoolean("read"))
+            },
+            asks = json.optJSONArray("asks").objects().map {
+                Ask(it.getString("id"), it.optString("friendId"), it.optString("prompt"), it.optString("photo").ifBlank { null }, it.optLong("at"))
+            },
+            polls = json.optJSONArray("polls").objects().map {
+                Poll(it.getString("id"), it.optString("friendId"), it.optString("a"), it.optString("b"), it.optString("theirs").ifBlank { null }, it.optLong("at"))
+            },
+            togethers = json.optJSONArray("togethers").objects().map {
+                Together(it.getString("id"), it.optString("friendId"), it.optString("mine").ifBlank { null }, it.optString("theirs").ifBlank { null }, it.optLong("at"))
+            },
+            blocked = json.optJSONArray("blocked").objects().map {
+                Blocked(it.optString("id"), it.optString("name"), it.optString("username"))
+            },
+            widgets = json.optJSONArray("widgets").objects().map {
+                WidgetSlot(it.optInt("id"), it.optString("friendId").ifBlank { null })
+            },
+            widgetNames = json.optBoolean("widgetNames", true),
+            widgetFit = json.optBoolean("widgetFit", false),
+            assetCursor = json.optInt("assetCursor"),
+            feedback = json.optJSONArray("feedback")?.let { array -> List(array.length()) { array.optString(it) } } ?: emptyList(),
+        )
+    }
+}
+
+private fun profileJson(p: Profile) = JSONObject()
+    .put("name", p.name)
+    .put("username", p.username)
+    .put("bio", p.bio)
+    .put("code", p.code)
+    .put("avatar", p.avatar ?: "")
+    .put("notifications", p.notifications)
+    .put("light", p.light)
+    .put("discoverable", p.discoverable)
+    .put("requestsOpen", p.requestsOpen)
+
+private fun friendJson(f: Friend) = JSONObject()
+    .put("id", f.id).put("name", f.name).put("username", f.username).put("sample", f.sample).put("unread", f.unread)
+
+private fun momentJson(m: Moment) = JSONObject()
+    .put("id", m.id).put("authorId", m.authorId).put("path", m.path).put("caption", m.caption).put("at", m.at).put("reaction", m.reaction)
+
+private fun memoryJson(m: Memory) = JSONObject()
+    .put("id", m.id).put("path", m.path).put("caption", m.caption).put("at", m.at)
+
+private fun msgJson(m: Msg) = JSONObject()
+    .put("id", m.id).put("friendId", m.friendId).put("mine", m.mine).put("text", m.text).put("image", m.image ?: "").put("at", m.at).put("read", m.read)
+
+private fun noteJson(n: Note) = JSONObject()
+    .put("id", n.id).put("title", n.title).put("body", n.body).put("at", n.at).put("href", n.href).put("read", n.read)
+
+private fun askJson(a: Ask) = JSONObject()
+    .put("id", a.id).put("friendId", a.friendId).put("prompt", a.prompt).put("photo", a.photo ?: "").put("at", a.at)
+
+private fun pollJson(p: Poll) = JSONObject()
+    .put("id", p.id).put("friendId", p.friendId).put("a", p.a).put("b", p.b).put("theirs", p.theirs ?: "").put("at", p.at)
+
+private fun togetherJson(t: Together) = JSONObject()
+    .put("id", t.id).put("friendId", t.friendId).put("mine", t.mine ?: "").put("theirs", t.theirs ?: "").put("at", t.at)
+
+private fun JSONArray?.objects(): List<JSONObject> {
+    if (this == null) return emptyList()
+    return List(length()) { index -> optJSONObject(index) }.filterNotNull()
+}
+
+private fun nid() = UUID.randomUUID().toString()
+
+private fun inviteCode(): String {
+    val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return List(6) { alphabet[kotlin.random.Random.nextInt(alphabet.length)] }.joinToString("")
+}
+
+fun decodePhoto(bytes: ByteArray): Bitmap {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    while (bounds.outWidth / sample > 3200 || bounds.outHeight / sample > 3200) sample *= 2
+    val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        ?: error("That image could not be opened.")
+    val rotated = rotateExif(raw, bytes)
+    val maxSide = 1600
+    val largest = maxOf(rotated.width, rotated.height)
+    if (largest <= maxSide) return rotated
+    val scale = maxSide.toFloat() / largest
+    val scaled = Bitmap.createScaledBitmap(rotated, (rotated.width * scale).toInt().coerceAtLeast(1), (rotated.height * scale).toInt().coerceAtLeast(1), true)
+    if (scaled != rotated) rotated.recycle()
+    return scaled
+}
+
+private fun rotateExif(bitmap: Bitmap, bytes: ByteArray): Bitmap {
+    val orientation = ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
+        ExifInterface.TAG_ORIENTATION,
+        ExifInterface.ORIENTATION_NORMAL,
+    )
+    val degrees = when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+        else -> 0f
+    }
+    if (degrees == 0f) return bitmap
+    val matrix = Matrix().apply { postRotate(degrees) }
+    val out = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    if (out != bitmap) bitmap.recycle()
+    return out
+}

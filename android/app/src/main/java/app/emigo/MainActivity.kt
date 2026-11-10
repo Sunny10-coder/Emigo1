@@ -1,0 +1,120 @@
+package app.emigo
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+sealed interface Screen {
+    data object Main : Screen
+    data object Share : Screen
+    data class Camera(val mode: String, val togetherId: String? = null) : Screen
+    data object Friends : Screen
+    data object Widgets : Screen
+    data object Doodle : Screen
+    data class Ask(val id: String? = null) : Screen
+    data object Ping : Screen
+    data class Poll(val id: String? = null) : Screen
+    data class Together(val id: String? = null) : Screen
+    data class Moment(val id: String) : Screen
+    data class Album(val friendId: String) : Screen
+    data class Thread(val friendId: String) : Screen
+    data object Edit : Screen
+    data object Blocked : Screen
+    data object Policy : Screen
+    data object Help : Screen
+    data object Feedback : Screen
+    data object Gold : Screen
+    data object Notes : Screen
+}
+
+enum class Tab { Home, Moments, Memories, Chat, Settings }
+
+class AppVm(app: android.app.Application) : AndroidViewModel(app) {
+    val store = (app as EmigoApp).store
+    val stack = mutableStateListOf<Screen>(Screen.Main)
+    var tab by mutableStateOf(Tab.Home)
+    var banner by mutableStateOf("")
+
+    fun go(screen: Screen) {
+        stack.add(screen)
+    }
+
+    fun back() {
+        if (stack.size > 1) stack.removeAt(stack.lastIndex)
+    }
+
+    fun root(next: Tab) {
+        tab = next
+        stack.clear()
+        stack.add(Screen.Main)
+    }
+
+    fun say(message: String) {
+        banner = message
+        viewModelScope.launch {
+            delay(2600)
+            if (banner == message) banner = ""
+        }
+    }
+
+    fun openHref(href: String) {
+        when {
+            href.startsWith("moment:") -> go(Screen.Moment(href.removePrefix("moment:")))
+            href.startsWith("thread:") -> go(Screen.Thread(href.removePrefix("thread:")))
+            href.startsWith("album:") -> go(Screen.Album(href.removePrefix("album:")))
+            href.startsWith("poll:") -> go(Screen.Poll(href.removePrefix("poll:")))
+            href.startsWith("together:") -> go(Screen.Together(href.removePrefix("together:")))
+            href.startsWith("ask:") -> go(Screen.Ask(href.removePrefix("ask:")))
+            href == "widgets" -> go(Screen.Widgets)
+            href == "home" -> root(Tab.Home)
+            else -> go(Screen.Notes)
+        }
+    }
+
+    fun consume(intent: Intent?) {
+        val open = intent?.getStringExtra("open") ?: return
+        intent.removeExtra("open")
+        when (open) {
+            "moment" -> go(Screen.Moment(intent.getStringExtra("momentId") ?: return))
+            "thread" -> go(Screen.Thread(intent.getStringExtra("friendId") ?: return))
+            "poll" -> go(Screen.Poll(intent.getStringExtra("pollId")))
+            "widgets" -> go(Screen.Widgets)
+            else -> root(Tab.Home)
+        }
+    }
+
+    fun later(block: () -> Unit) {
+        viewModelScope.launch {
+            delay(900)
+            block()
+        }
+    }
+}
+
+class MainActivity : ComponentActivity() {
+    private val vm by viewModels<AppVm>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (savedInstanceState == null) vm.consume(intent)
+        setContent { EmigoRoot(vm) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        vm.consume(intent)
+    }
+}

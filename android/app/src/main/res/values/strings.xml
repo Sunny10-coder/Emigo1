@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Emigo</string>
+    <string name="widget_name">Emigo photo</string>
+    <string name="widget_desc">The latest photo a friend shared with you</string>
+    <string name="widget_photo">Friend photo</string>
+</resources>

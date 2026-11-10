@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#000000</color>
+    <color name="ink">#141414</color>
+    <color name="sun">#FFDF00</color>
+    <string name="app_name">Emigo</string>
+    <string name="widget_desc">The latest photo a friend shared with you</string>
+    <string name="widget_name">Emigo photo</string>
+    <string name="widget_photo">Friend photo</string>
+    <style name="Theme.Emigo" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/black</item>
+        <item name="android:statusBarColor">@color/black</item>
+        <item name="android:navigationBarColor">@color/black</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

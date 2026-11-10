@@ -1,0 +1,515 @@
+MASTER DEVELOPMENT PROMPT
+
+Private Moments Sharing App with Live Home-Screen Photo Widgets
+
+1. Project Objective
+
+Develop a complete, production-ready Android and iOS mobile application inspired by the seven attached Emigo screenshots.
+
+The application is a private, friends-only social experience where users can capture and share photographs, send small interactions, chat privately, save memories, and see their friends' latest shared photographs directly on their phone's home screen.
+
+The central feature is a live photo home-screen widget that automatically changes when an authorized friend uploads and shares a new photo.
+
+Recreate the supplied visual design with very high fidelity, including navigation, proportions, colors, typography, buttons, cards, icons, interactions, and animations. Build actual functional screens rather than static screenshot replicas.
+
+Use "Emigo" as the configurable working name. Keep branding and assets replaceable, and create original versions of proprietary illustrations or logos where necessary.
+
+2. Technology and Architecture
+
+Recommended stack
+
+- Mobile application: Flutter and Dart, targeting Android and iOS.
+- Backend: Supabase PostgreSQL, Authentication, Storage, Realtime, and Edge Functions.
+- Android home widgets: native Kotlin, AppWidgetProvider, and RemoteViews or Jetpack Glance where appropriate.
+- iOS home widgets: native Swift and WidgetKit with App Groups.
+- Push notifications: Firebase Cloud Messaging for Android and APNs for iOS.
+- Media processing: compressed uploads, thumbnails, cached images, crop control, EXIF orientation correction.
+- Background operations: WorkManager on Android and supported WidgetKit/background refresh mechanisms on iOS.
+- Local persistence: secure session storage, cached photos, basic offline support.
+- Architecture: modular, maintainable, feature-based structure with clear service boundaries.
+
+Do not deliver a web application disguised as a mobile app. The project must support real installation, camera access, push notifications, photo uploads, and native home-screen widgets.
+
+3. Visual Design — Match the Screenshots
+
+Use the uploaded screenshots as the primary visual reference.
+
+Default appearance: Ember Dark
+
+- Main background: pure black (#000000).
+- Main text: near-white (#FFFFFF).
+- Secondary text: medium gray (#929292).
+- Card placeholders: charcoal (#353535).
+- Bottom navigation surface: near-black (#151515), thin gray border.
+- Primary accent: vibrant yellow (#FFDF00 approximately).
+- Primary buttons: warm off-white (#FCFAF5).
+- Card radius: approximately 28–38 logical pixels, adapted to screen size.
+- Pill buttons and selectors: fully rounded.
+- Typography: bold geometric sans-serif with clear sizing and strong weight hierarchy.
+- Layout: minimalist, substantial black negative space, high-contrast icons, restrained animations.
+- Respect status bars, gesture navigation insets, notches, and smaller displays.
+
+Reproduce the persistent bottom navigation from the screenshots:
+
+1. Calendar / Memories.
+2. Layers / Moments collection.
+3. Large circular yellow Camera button at the center.
+4. Chat.
+5. Profile / Settings.
+
+The yellow camera button should be the dominant navigation control. The navigation bar must stay appropriately positioned above Android and iOS system navigation areas.
+
+The WhatsApp notification visible in one reference image is an operating-system overlay and must not be recreated as part of the application.
+
+4. Authentication and Friend Connections
+
+Implement real user accounts with:
+
+- Email and password registration and login.
+- Email verification, password recovery, and secure session management.
+- Optional Google and Apple sign-in when configured.
+- Profile image, name, unique username, and optional bio.
+- Search for friends by username.
+- Friend requests with accept, reject, cancel, and unfriend actions.
+- Shareable profile links or invitation codes.
+- Blocked account management.
+- Privacy controls determining who can request or share moments.
+- Duplicate request prevention.
+
+Users must not be able to see private photos or conversations belonging to accounts they are not authorized to access.
+
+A newly registered user should see the same friendly empty states shown in the references, with clear Find Friends actions.
+
+5. Home Screen
+
+Recreate the screenshot containing the Emigo logo, notification bell, plus icon, and Home/Moments selector.
+
+Home tab
+
+Show friends' shared photographs in an elegant, vertically scrollable experience.
+
+When no friends are connected:
+
+- Display a large rounded introductory image-collage card.
+- Apply a soft photographic blur similar to the reference.
+- Show the heading "Add friends to start sharing moments".
+- Add a large white "Find friends" button.
+- Show the explanatory text beneath the card.
+
+When friends are connected:
+
+- Display authorized photographs shared by friends.
+- Show friend names, profile photos, and relative timestamps.
+- Allow tapping a photograph to open it.
+- Support reactions, optional captions, saving permitted photographs, and opening the friend's profile.
+- Update the active feed automatically when new moments arrive.
+
+Do not display the empty-state collage once actual shared content is available.
+
+6. Moments Tab
+
+Recreate the two-column grid shown in the screenshots.
+
+Concept: A card for every friend.
+
+Every accepted friend receives a dedicated rounded card.
+
+Each card displays:
+
+- The friend's most recently shared eligible photograph.
+- Their display name.
+- A recent-update indicator.
+- Optional unread marker.
+- A subtle gradient overlay for readable text.
+- Smooth image transitions when new content arrives.
+
+When a friend shares a new photo, replace the previous photo on that friend's card automatically.
+
+When no friends or shared photos exist, reproduce the dark placeholder grid and message:
+
+"A card for every friend"
+
+"Once your friends start sharing, their newest photo shows up here."
+
+Support opening an individual friend's moments and navigating through previously shared moments where permission allows.
+
+7. Most Important Feature — Live Home-Screen Photo Widget
+
+Build genuine Android and iOS home-screen widgets.
+
+Required behavior
+
+When User A shares a photograph with User B:
+
+1. User A takes or chooses a photo.
+2. User A selects User B or an approved audience.
+3. The image is uploaded to private storage.
+4. The backend verifies sharing permissions and records the new moment.
+5. User B receives an in-app update and, when permitted, a push notification.
+6. User B's configured home-screen photo widget obtains the updated photograph.
+7. The widget replaces the previously displayed photograph with the latest eligible one.
+8. The photograph remains visible until another eligible moment is shared, the user changes the widget settings, or access is revoked.
+
+Widget options
+
+- Latest photograph from any approved friend.
+- Photograph from one selected friend.
+- Multiple widgets, each assigned to a different friend.
+- Favorites-only photo feed.
+- Manual refresh action where supported.
+- Tap the widget to open the corresponding moment or friend.
+- Choose between fill/crop and fit image display.
+- Configure whether the friend's name and timestamp appear.
+
+Provide suitable small, medium, and large widget layouts according to platform capabilities.
+
+Important engineering requirements
+
+Android widgets should be refreshed using native widget-update mechanisms triggered by the app's background data and notification handling.
+
+iOS widgets must use WidgetKit timelines and supported refresh triggers. Respect system refresh budgets; do not claim guaranteed instantaneous updates when the operating system may defer them.
+
+Push delivery should request a refresh, while local caching and foreground synchronization ensure eventual consistency.
+
+Widget photos must be stored in a protected local cache and must never depend on a permanently public image URL.
+
+If the phone is offline, continue showing the last authorized cached photograph. On reconnection, synchronize the latest eligible image.
+
+On account sign-out, friendship removal, blocking, or loss of sharing permission, clear inaccessible widget content and prevent further updates.
+
+Add a Widget Setup screen with instructions and a preview of the actual widget layout.
+
+The widget must work even when the Flutter application is not actively open, within supported operating-system limits.
+
+A decorative in-app widget preview is not an acceptable substitute for a real home-screen widget.
+
+8. Camera and Photo Sharing
+
+The central yellow camera button must open a working camera interface.
+
+Provide:
+
+- Front and rear camera selection.
+- Flash control.
+- Capture and retake.
+- Gallery image selection.
+- Photo crop and preview.
+- Optional caption.
+- Recipient selection.
+- Upload progress and retry.
+- Save to private memories.
+- Successful-sharing confirmation.
+
+Optimize media before upload and generate appropriate thumbnails for the feed and widgets.
+
+Do not unnecessarily reduce photograph quality.
+
+Sharing workflow
+
+Capture Photo → Preview → Select Friends → Share → Upload → Notify Recipients → Update Feed and Widgets.
+
+Users must understand who will receive each image before sharing.
+
+9. Share a Moment Screen
+
+Recreate the pastel card layout in the reference, preserving the same hierarchy and playful visual style.
+
+Implement five interaction cards.
+
+A. Ask for a Moment
+
+A wide pastel peach card.
+
+Allow users to send a request asking a friend to share a photograph, such as their lunch, view, or current activity.
+
+Recipient receives a notification with camera access.
+
+B. Doodle
+
+Pastel lavender card.
+
+Open a simple drawing canvas with pen, colors, eraser, clear, and send functions.
+
+The drawing can be shared with a friend and displayed in their app or as supported widget image content.
+
+C. Ping
+
+Pastel mint card.
+
+Send a lightweight greeting or nudge.
+
+Show a friendly in-app interaction and optional push notification. Support a small widget update or indicator where platform capabilities permit.
+
+D. This or That
+
+Pastel blue card.
+
+Create a two-option question using text or photographs.
+
+Send it to a friend, allow one selection, and display the answer to both participants.
+
+E. Together Moment
+
+Pastel pink card.
+
+Two connected friends each capture one photograph for the same moment.
+
+Keep the first photograph hidden from the other participant until both have submitted.
+
+Once both complete the interaction, reveal the paired photographs together.
+
+Include a clear pending state, cancellation rules, and configurable expiration.
+
+All five features must have usable end-to-end workflows, not nonfunctional navigation placeholders.
+
+10. Memories and Calendar
+
+Recreate the black-screen empty state:
+
+"No memories yet"
+
+"Save a photo from the camera to see it here."
+
+Include the white "Open camera" button.
+
+When memories exist, show a date-based gallery with a calendar and chronological photo grid.
+
+Allow opening, organizing, viewing, and deleting saved items.
+
+Distinguish private saved memories from photographs shared with friends. Saving a photograph locally must not automatically publish it.
+
+11. Chat
+
+Recreate the minimalist chat screen in the reference.
+
+When no friends exist, show:
+
+- Friends illustration.
+- "No friends yet".
+- Large white "Find friends" button.
+
+Once connections exist, enable one-to-one real-time messaging.
+
+Support:
+
+- Text messages.
+- Shared photographs and moments.
+- Replying to messages.
+- Read and delivered indicators.
+- Timestamps.
+- Chat search.
+- Optional typing indicators.
+- Push notifications.
+- Blocking and reporting.
+- Opening a friend's profile from chat.
+
+Use Supabase Realtime for foreground synchronization and push notifications for background delivery.
+
+12. Profile and Settings
+
+Reproduce the supplied Settings screen, including its dark minimalist layout and persistent bottom navigation.
+
+Required entries:
+
+Account
+
+- Profile picture.
+- Display name.
+- Username.
+- Edit profile.
+
+Membership
+
+- Emigo Gold.
+- Current tier: Free.
+- Subscription details as a configurable future capability.
+
+Preferences
+
+- Notifications on/off.
+- Appearance: Ember default, with optional light theme.
+- Widget preferences, friend selection, and sharing visibility.
+
+Privacy
+
+- Blocked accounts.
+- Profile discoverability.
+- Audience permissions.
+- Privacy policy.
+- Data export and account deletion.
+
+Support
+
+- Help & support.
+- Send feedback.
+
+All settings must persist across sessions and correctly affect application behavior.
+
+Do not introduce paid checkout without a configured payment system.
+
+13. Database and Backend Design
+
+Build an organized backend containing at minimum:
+
+- "profiles"
+- "friend_requests"
+- "friendships"
+- "blocks"
+- "moments"
+- "moment_recipients"
+- "moment_reactions"
+- "saved_memories"
+- "chats"
+- "messages"
+- "doodles"
+- "pings"
+- "photo_requests"
+- "this_or_that_polls"
+- "poll_responses"
+- "together_moments"
+- "widget_preferences"
+- "widget_devices"
+- "push_tokens"
+- "notifications"
+- "user_settings"
+
+Implement timestamps, ownership fields, foreign keys, indexes, and appropriate uniqueness constraints.
+
+Use private Supabase Storage buckets for photographs and media.
+
+Implement Row Level Security for all private tables and storage objects. Enforce server-side authorization for uploads, photo delivery, friendships, chat access, widget updates, and device notification tokens.
+
+Use authenticated or short-lived access mechanisms rather than public, permanent photo URLs.
+
+Never expose service-role credentials in the mobile application.
+
+14. Automatic Synchronization
+
+The application must synchronize multiple surfaces consistently.
+
+Event: New photo shared
+
+- Store and validate media.
+- Create moment and recipient records.
+- Notify authorized recipients.
+- Update their Home feeds.
+- Update the corresponding Moments cards.
+- Invalidate or update relevant widget caches.
+- Trigger supported native widget refreshes.
+- Show the new photograph after synchronization.
+
+Event: Friendship removed or account blocked
+
+- Revoke access to restricted content.
+- Stop further delivery to the removed connection.
+- Remove inaccessible images from widgets and caches.
+- Reflect the new relationship state in the UI.
+
+Event: Photo deleted or sharing revoked
+
+- Remove the photo from unauthorized views.
+- Update affected widgets to the next permitted photo or a privacy-safe placeholder.
+- Invalidate relevant cached media.
+
+Prevent duplicate updates, stale images, and incorrect cross-account content.
+
+15. Notifications
+
+Implement notifications for:
+
+- New friend requests.
+- Accepted friend requests.
+- New shared photos.
+- New chat messages.
+- Requests for moments.
+- Pings.
+- Together Moment invitations and completion.
+- Poll responses.
+
+Tapping each notification should open the correct screen.
+
+Respect each user's settings, operating-system permissions, and device notification state.
+
+16. Quality, Performance, and Accessibility
+
+Requirements:
+
+- Responsive layouts for common phone sizes.
+- Smooth scrolling and image transitions.
+- Automatic image caching and thumbnail generation.
+- Reliable upload retry handling.
+- Loading, empty, offline, and error states.
+- No unexplained blank screens.
+- Graceful handling of revoked camera or gallery permissions.
+- Correct display after app restart and account switching.
+- Good contrast and accessible touch targets.
+- Support for screen readers and reasonable text scaling.
+- No unnecessary location, contacts, or microphone permissions.
+- No excessive battery consumption from widget refreshes.
+
+Keep the application visually faithful to the screenshots, but ensure that native accessibility and safe-area requirements are met.
+
+17. Mandatory Testing
+
+Create two independent test accounts, User A and User B, using a documented test setup.
+
+Test the complete workflow:
+
+1. Register both accounts.
+2. User A sends User B a friend request.
+3. User B accepts.
+4. User B installs and configures a home-screen widget assigned to User A.
+5. User A captures and uploads Photo 1 to User B.
+6. Confirm the image appears on User B's Home feed, Moments card, and widget after the supported synchronization process.
+7. User A uploads Photo 2.
+8. Verify Photo 2 becomes the latest image without requiring manual removal and re-adding of the widget.
+9. Restart the app and repeat the test.
+10. Test widget behavior with the app backgrounded and the device temporarily offline.
+11. Test multiple widgets assigned to different friends.
+12. Test deleting Photo 2 and reverting to the next eligible photograph.
+13. Test unfriending, blocking, and signing out to confirm private photos are no longer accessible.
+14. Test all five Share a Moment interactions.
+15. Verify camera, notifications, chat, memories, and profile settings.
+
+Document platform restrictions honestly and never simulate successful native widget behavior using an in-app mockup.
+
+18. Required Deliverables
+
+Provide a complete, organized, maintainable project with:
+
+- Flutter Android/iOS source code.
+- Native Android widget source.
+- Native iOS WidgetKit extension source.
+- Supabase schema, migrations, policies, and storage configuration.
+- Backend functions for media sharing and notifications.
+- Configuration templates without embedded secrets.
+- Real authentication and account-management flows.
+- Functional camera, photo sharing, chat, and memories.
+- Fully functional widget synchronization implementation.
+- App icons and original supporting illustrations.
+- Automated tests for critical privacy and sharing workflows.
+- Step-by-step installation and deployment instructions.
+- Android APK or AAB when the build environment supports it.
+- iOS project and signing instructions.
+- A test report that distinguishes verified functionality from features that have not been device-tested.
+
+19. Development and Acceptance Rules
+
+The core objective is not simply to copy the appearance of Emigo. It is to recreate the experience as a working private photo-sharing application with native home-screen integration.
+
+Follow these rules:
+
+1. Match all provided screenshots as closely as possible.
+2. Prioritize working authentication, friendship permissions, image uploads, and widget synchronization.
+3. Implement real native widget functionality rather than browser widgets or visual simulations.
+4. Ensure the latest authorized photo can replace the previous photo automatically, subject to platform scheduling constraints.
+5. Build every major screen shown in the references.
+6. Ensure all visible buttons and navigation controls perform their intended actions.
+7. Avoid unnecessary visual clutter and unrelated social-media features.
+8. Keep the core sharing and widget functionality free of mandatory subscriptions.
+9. Use clean, scalable architecture and production-quality code.
+10. Do not claim a feature is complete unless it has been implemented and appropriately tested.
+
+Final acceptance criterion: Two friends must be able to connect, share photographs privately, and see newly shared photographs update their configured phone home-screen widgets without repeatedly opening the app or manually configuring the widget, subject to Android and iOS background execution limits.
+
+Build the experience in full, with the screenshots supplied as the primary design references.

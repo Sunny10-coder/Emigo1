@@ -1,0 +1,36 @@
+{
+  "url": "http://127.0.0.1:8080/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "Emigo",
+      "hasCanvas": false,
+      "bodyTextLen": 5,
+      "bodyTextHash": "e9f47ac6f013c7720f1dda94a1605bedd2224cbea88c02912a2644b8fd8d1589",
+      "bodyTextPrefix": "emigo",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-preview.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "Emigo",
+      "hasCanvas": false,
+      "bodyTextLen": 5,
+      "bodyTextHash": "e9f47ac6f013c7720f1dda94a1605bedd2224cbea88c02912a2644b8fd8d1589",
+      "bodyTextPrefix": "emigo",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-preview-mobile.png"
+    }
+  },
+  "brandWarnings": [],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/app-builder-preview.json"
+}
