@@ -96,6 +96,66 @@ data class Together(
 
 data class Blocked(val id: String, val name: String, val username: String)
 
+/** A mood a friend has published to the shared backend. */
+data class Mood(
+    val userId: String,
+    val name: String,
+    val mood: String,
+    val note: String,
+    val at: Long,
+)
+
+/** A small interaction (hug, heartbeat…) someone sent to this account. */
+data class Pulse(
+    val id: Int,
+    val fromUserId: String,
+    val fromName: String,
+    val kind: String,
+    val note: String,
+    val at: Long,
+    val seen: Boolean,
+)
+
+data class MoodOption(val key: String, val label: String, val emoji: String)
+
+/** The mood keys `/api/v1/moods` accepts, with a face for each. */
+val MOODS = listOf(
+    MoodOption("happy", "Happy", "\uD83D\uDE04"),
+    MoodOption("excited", "Excited", "\uD83E\uDD29"),
+    MoodOption("relaxed", "Relaxed", "\uD83C\uDF3F"),
+    MoodOption("missing_you", "Missing you", "\uD83E\uDD7A"),
+    MoodOption("romantic", "Romantic", "\uD83D\uDC9E"),
+    MoodOption("tired", "Tired", "\uD83E\uDD71"),
+    MoodOption("sad", "Sad", "\uD83D\uDE14"),
+    MoodOption("stressed", "Stressed", "\uD83D\uDE16"),
+    MoodOption("busy", "Busy", "\uD83D\uDCDA"),
+    MoodOption("sleeping", "Sleeping", "\uD83D\uDE34"),
+    MoodOption("available", "Free now", "\uD83D\uDFE2"),
+    MoodOption("traveling", "Traveling", "\u2708\uFE0F"),
+)
+
+/** The pulse kinds `/api/v1/pulses` accepts. */
+val PULSES = listOf(
+    MoodOption("hug", "Hug", "\uD83E\uDD17"),
+    MoodOption("kiss", "Kiss", "\uD83D\uDE18"),
+    MoodOption("heartbeat", "Heartbeat", "\uD83D\uDC93"),
+    MoodOption("tap", "Tap", "\uD83D\uDC4B"),
+    MoodOption("thinking_of_you", "Thinking of you", "\uD83D\uDCAD"),
+    MoodOption("good_morning", "Good morning", "\u2600\uFE0F"),
+    MoodOption("good_night", "Good night", "\uD83C\uDF19"),
+    MoodOption("missing_you", "Missing you", "\uD83E\uDD70"),
+    MoodOption("hold_hands", "Hold hands", "\uD83E\uDD1D"),
+    MoodOption("flower", "Flower", "\uD83C\uDF38"),
+)
+
+fun moodLabel(key: String?): String = MOODS.find { it.key == key }?.label ?: "No mood set"
+
+fun moodEmoji(key: String?): String = MOODS.find { it.key == key }?.emoji ?: "\uD83D\uDCAC"
+
+fun pulseLabel(key: String): String = PULSES.find { it.key == key }?.label ?: key.replace('_', ' ')
+
+fun pulseEmoji(key: String): String = PULSES.find { it.key == key }?.emoji ?: "\u2728"
+
 data class WidgetSlot(val id: Int, val friendId: String?)
 
 data class Model(
@@ -109,6 +169,13 @@ data class Model(
     val polls: List<Poll> = emptyList(),
     val togethers: List<Together> = emptyList(),
     val blocked: List<Blocked> = emptyList(),
+    /** This account's published mood, or null when none/cleared. */
+    val mood: String? = null,
+    val moodNote: String = "",
+    val moodAt: Long = 0L,
+    /** Moods friends have shared, refreshed when the mood screen opens. */
+    val friendMoods: List<Mood> = emptyList(),
+    val pulses: List<Pulse> = emptyList(),
     val widgets: List<WidgetSlot> = emptyList(),
     val widgetNames: Boolean = true,
     val widgetFit: Boolean = false,
@@ -369,16 +436,36 @@ class Store(private val app: Context, val api: Api, val session: Session) {
             }
         }
 
-        val pulses = body.optJSONArray("pulses").objects().map { row ->
+        val pulseRows = body.optJSONArray("pulses").objects()
+        val pulses = pulseRows.map { row ->
             Note(
                 id = "pulse-${row.optInt("id")}",
                 title = row.optString("fromName"),
                 body = row.optString("kind").replace('_', ' '),
                 at = parseTime(row.optString("createdAt")),
-                href = "home",
+                href = "pulses",
                 read = row.optBoolean("seen"),
             )
         }
+        val received = pulseRows.mapNotNull { row ->
+            val id = row.optInt("id")
+            if (id <= 0) return@mapNotNull null
+            Pulse(
+                id = id,
+                fromUserId = row.optString("fromUserId"),
+                fromName = row.optString("fromName"),
+                kind = row.optString("kind"),
+                note = row.optString("note"),
+                at = parseTime(row.optString("createdAt")),
+                seen = row.optBoolean("seen"),
+            )
+        }
+
+        // The sync payload has no mood, so read my own (one small request).
+        val myMood = api.myMood()
+        val ownKey = if (myMood.ok) myMood.body?.optString("mood").orEmpty().ifBlank { null } else state.value.mood
+        val ownNote = if (myMood.ok) myMood.body?.optString("note").orEmpty() else state.value.moodNote
+        val ownAt = if (myMood.ok && ownKey != null) parseTime(myMood.body?.optString("updatedAt").orEmpty()) else state.value.moodAt
 
         val profile = Profile(
             name = user?.optString("displayName").orEmpty(),
@@ -399,6 +486,10 @@ class Store(private val app: Context, val api: Api, val session: Session) {
                 moments = moments,
                 messages = loaded,
                 notes = pulses + m.notes.filterNot { it.id.startsWith("pulse-") },
+                mood = ownKey,
+                moodNote = ownNote,
+                moodAt = ownAt,
+                pulses = received.sortedByDescending { it.at },
             )
         }
         null
@@ -445,6 +536,113 @@ class Store(private val app: Context, val api: Api, val session: Session) {
         } catch (_: Exception) {
             null
         }
+    }
+
+    // ── moods + pulses ───────────────────────────────────────────────────────
+
+    /** Publish this account's mood. Friends (and only friends) can read it. */
+    fun publishMood(mood: String, noteText: String, minutes: Int): String {
+        val clean = noteText.trim().take(120)
+        val before = state.value
+        update(widgets = false) { m ->
+            m.copy(mood = mood, moodNote = clean, moodAt = System.currentTimeMillis())
+        }
+        scope.launch {
+            val reply = api.setMood(mood, clean, minutes)
+            if (reply.ok) {
+                loadMoods()
+            } else {
+                // Put the old mood back rather than showing something unsent.
+                update(widgets = false) { m ->
+                    m.copy(mood = before.mood, moodNote = before.moodNote, moodAt = before.moodAt)
+                }
+                note("Mood not shared", reply.message() ?: "Try again.", false)
+            }
+        }
+        return "Mood shared."
+    }
+
+    fun clearMood() {
+        update(widgets = false) { m -> m.copy(mood = null, moodNote = "", moodAt = 0L) }
+        scope.launch { api.setMood("clear", "", 0) }
+    }
+
+    /** Send one of the ten interactions to a friend. */
+    fun sendPulse(friendId: String, kind: String, noteText: String = ""): String {
+        val friend = state.value.friend(friendId) ?: return "Pick a friend first."
+        val clean = noteText.trim().take(80)
+        scope.launch {
+            val reply = api.sendPulse(friendId, kind, clean)
+            if (reply.ok) {
+                note("Sent to ${friend.name}", pulseLabel(kind), false)
+                loadPulses()
+            } else {
+                note("Couldn't send that", reply.message() ?: "Try again.", false)
+            }
+        }
+        return "Sending…"
+    }
+
+    /** Pull my mood plus the mood of each friend this account can see. */
+    suspend fun loadMoods(): String? = withContext(Dispatchers.IO) {
+        if (!session.signedIn) return@withContext "Sign in first."
+        val mine = api.myMood()
+        if (mine.status == 0) return@withContext mine.message() ?: "Couldn't reach Emigo."
+        val ownKey = mine.body?.optString("mood").orEmpty().ifBlank { null }
+        val ownNote = mine.body?.optString("note").orEmpty()
+        val ownAt = parseTime(mine.body?.optString("updatedAt").orEmpty())
+
+        val rows = state.value.friends.take(20).mapNotNull { friend ->
+            val reply = api.mood(friend.id)
+            val key = reply.body?.optString("mood").orEmpty().ifBlank { null } ?: return@mapNotNull null
+            Mood(
+                userId = friend.id,
+                name = friend.name,
+                mood = key,
+                note = reply.body?.optString("note").orEmpty(),
+                at = parseTime(reply.body?.optString("updatedAt").orEmpty()),
+            )
+        }
+        update(widgets = false) { m ->
+            m.copy(
+                mood = ownKey,
+                moodNote = ownNote,
+                moodAt = if (ownKey == null) 0L else ownAt,
+                friendMoods = rows,
+            )
+        }
+        null
+    }
+
+    /** Pull this account's received interactions. */
+    suspend fun loadPulses(): String? = withContext(Dispatchers.IO) {
+        if (!session.signedIn) return@withContext "Sign in first."
+        val reply = api.pulses(0)
+        if (!reply.ok) return@withContext reply.message() ?: "Couldn't load interactions."
+        val rows = reply.arr("items").objects().mapNotNull { row ->
+            val id = row.optInt("id")
+            if (id <= 0) return@mapNotNull null
+            Pulse(
+                id = id,
+                fromUserId = row.optString("fromUserId"),
+                fromName = row.optString("fromName"),
+                kind = row.optString("kind"),
+                note = row.optString("note"),
+                at = parseTime(row.optString("createdAt")),
+                seen = row.optBoolean("seen"),
+            )
+        }
+        update(widgets = false) { m -> m.copy(pulses = rows.sortedByDescending { it.at }) }
+        null
+    }
+
+    /** Fire-and-forget refreshers for the two screens. */
+    fun refreshMoods() {
+        scope.launch { loadMoods() }
+    }
+
+    fun refreshPulses() {
+        scope.launch { loadPulses() }
     }
 
     private fun note(title: String, body: String, read: Boolean) {
@@ -809,6 +1007,10 @@ class Store(private val app: Context, val api: Api, val session: Session) {
         put("polls", JSONArray(m.polls.map { pollJson(it) }))
         put("togethers", JSONArray(m.togethers.map { togetherJson(it) }))
         put("blocked", JSONArray(m.blocked.map { JSONObject().put("id", it.id).put("name", it.name).put("username", it.username) }))
+        put("mood", m.mood ?: "")
+        put("moodNote", m.moodNote)
+        put("moodAt", m.moodAt)
+        put("pulses", JSONArray(m.pulses.map { pulseJson(it) }))
         put("widgets", JSONArray(m.widgets.map { JSONObject().put("id", it.id).put("friendId", it.friendId ?: JSONObject.NULL) }))
         put("widgetNames", m.widgetNames)
         put("widgetFit", m.widgetFit)
@@ -859,6 +1061,20 @@ class Store(private val app: Context, val api: Api, val session: Session) {
             blocked = json.optJSONArray("blocked").objects().map {
                 Blocked(it.optString("id"), it.optString("name"), it.optString("username"))
             },
+            mood = json.optString("mood").ifBlank { null },
+            moodNote = json.optString("moodNote"),
+            moodAt = json.optLong("moodAt"),
+            pulses = json.optJSONArray("pulses").objects().map {
+                Pulse(
+                    it.optInt("id"),
+                    it.optString("fromUserId"),
+                    it.optString("fromName"),
+                    it.optString("kind"),
+                    it.optString("note"),
+                    it.optLong("at"),
+                    it.optBoolean("seen"),
+                )
+            },
             widgets = json.optJSONArray("widgets").objects().map {
                 WidgetSlot(it.optInt("id"), it.optString("friendId").ifBlank { null })
             },
@@ -898,6 +1114,10 @@ private fun noteJson(n: Note) = JSONObject()
 
 private fun askJson(a: Ask) = JSONObject()
     .put("id", a.id).put("friendId", a.friendId).put("prompt", a.prompt).put("photo", a.photo ?: "").put("at", a.at)
+
+private fun pulseJson(p: Pulse) = JSONObject()
+    .put("id", p.id).put("fromUserId", p.fromUserId).put("fromName", p.fromName)
+    .put("kind", p.kind).put("note", p.note).put("at", p.at).put("seen", p.seen)
 
 private fun pollJson(p: Poll) = JSONObject()
     .put("id", p.id).put("friendId", p.friendId).put("a", p.a).put("b", p.b).put("theirs", p.theirs ?: "").put("at", p.at)

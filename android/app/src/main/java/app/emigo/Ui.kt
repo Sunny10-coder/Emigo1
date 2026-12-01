@@ -222,6 +222,8 @@ private fun Shell(vm: AppVm, model: Model) {
                     Screen.Doodle -> DoodlePage(vm, model)
                     is Screen.Ask -> AskPage(vm, model, screen.id)
                     Screen.Ping -> PingPage(vm, model)
+                    Screen.Mood -> MoodPage(vm, model)
+                    Screen.Pulses -> PulsesPage(vm, model)
                     is Screen.Poll -> PollPage(vm, model, screen.id)
                     is Screen.Together -> TogetherPage(vm, model, screen.id)
                     is Screen.Moment -> MomentPage(vm, model, screen.id)
@@ -270,6 +272,8 @@ private fun titleFor(screen: Screen, tab: Tab): String? = when (screen) {
     Screen.Doodle -> "Doodle"
     is Screen.Ask -> "Ask for a moment"
     Screen.Ping -> "Ping"
+    Screen.Mood -> "Mood"
+    Screen.Pulses -> "Pulses"
     is Screen.Poll -> "This or That"
     is Screen.Together -> "Together"
     is Screen.Moment -> "Photo"
@@ -303,6 +307,7 @@ private fun HomeHeader(vm: AppVm, model: Model) {
             TabLabel("Home", vm.tab == Tab.Home) { vm.root(Tab.Home) }
             TabLabel("Moments", vm.tab == Tab.Moments) { vm.root(Tab.Moments) }
         }
+        MoodStrip(vm, model)
     }
 }
 
@@ -622,6 +627,9 @@ private fun SettingsPage(vm: AppVm, model: Model) {
         SettingRow("Edit profile") { vm.go(Screen.Edit) }
         SectionLabel("Membership")
         SettingRow("Emigo Gold", "Free") { vm.go(Screen.Gold) }
+        SectionLabel("Stay close")
+        SettingRow("Your mood", moodLabel(model.mood)) { vm.go(Screen.Mood) }
+        SettingRow("Pulses", if (model.pulses.isEmpty()) "Send a hug" else "${model.pulses.size} received") { vm.go(Screen.Pulses) }
         SectionLabel("Preferences")
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Notifications", color = palette.fg, fontFamily = Outfit, modifier = Modifier.weight(1f))
@@ -751,6 +759,256 @@ private fun PingPage(vm: AppVm, model: Model) {
             vm.say("Pinged.")
             vm.back()
         }
+    }
+}
+
+@Composable
+private fun MoodStrip(vm: AppVm, model: Model) {
+    val palette = LocalPalette.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp)
+            .clip(RoundedCornerShape(100))
+            .background(palette.card)
+            .clickable { vm.go(Screen.Mood) }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(moodEmoji(model.mood), fontSize = 18.sp)
+        Text(
+            if (model.mood == null) "Set your mood" else moodLabel(model.mood),
+            color = palette.fg,
+            fontFamily = Outfit,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 8.dp).weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val partner = model.friendMoods.firstOrNull()
+        if (partner != null) {
+            Text(
+                "${partner.name} · ${moodLabel(partner.mood)}",
+                color = palette.muted,
+                fontFamily = Outfit,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Mood: publishes this account's mood to the shared backend and shows the
+ * moods friends have published. Backed entirely by /api/v1/moods.
+ */
+@Composable
+private fun MoodPage(vm: AppVm, model: Model) {
+    val palette = LocalPalette.current
+    var picked by remember { mutableStateOf(model.mood) }
+    var noteText by remember { mutableStateOf(model.moodNote) }
+    var minutes by remember { mutableIntStateOf(480) }
+    LaunchedEffect(Unit) { vm.store.refreshMoods() }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        Text("How is today?", color = palette.fg, fontFamily = Outfit, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp)
+        Text(
+            "Only your friends can see this, and it clears on its own.",
+            color = palette.muted,
+            fontFamily = Outfit,
+            fontSize = 14.sp,
+            modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+        )
+        MOODS.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { option ->
+                    MoodChip(option, picked == option.key, Modifier.weight(1f)) { picked = option.key }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Field(noteText, { noteText = it.take(120) }, "Add a note (optional)")
+        Spacer(Modifier.height(12.dp))
+        Text("For how long", color = palette.muted, fontFamily = Outfit, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(60 to "1 hour", 480 to "8 hours", 1440 to "1 day").forEach { (value, label) ->
+                Choice(label, minutes == value, Modifier.weight(1f)) { minutes = value }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        CreamButton("Share mood") {
+            val choice = picked
+            if (choice == null) {
+                vm.say("Pick a mood first.")
+                return@CreamButton
+            }
+            vm.say(vm.store.publishMood(choice, noteText, minutes))
+        }
+        if (model.mood != null) {
+            Spacer(Modifier.height(8.dp))
+            Choice("Clear my mood", false, Modifier.fillMaxWidth()) {
+                picked = null
+                noteText = ""
+                vm.store.clearMood()
+                vm.say("Mood cleared.")
+            }
+        }
+        SectionLabel("Your circle right now")
+        if (model.friendMoods.isEmpty()) {
+            Text(
+                "Nobody has shared a mood yet. Theirs will appear here as soon as they set one.",
+                color = palette.muted,
+                fontFamily = Outfit,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        } else {
+            model.friendMoods.forEach { friendMood ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(moodEmoji(friendMood.mood), fontSize = 26.sp)
+                    Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                        Text(friendMood.name, color = palette.fg, fontFamily = Outfit, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            moodLabel(friendMood.mood) + if (friendMood.note.isNotBlank()) " · ${friendMood.note}" else "",
+                            color = palette.muted,
+                            fontFamily = Outfit,
+                            fontSize = 13.sp,
+                        )
+                    }
+                    Text(relTime(friendMood.at), color = palette.muted, fontFamily = Outfit, fontSize = 12.sp)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Choice("Refresh", false, Modifier.fillMaxWidth()) { vm.store.refreshMoods() }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun MoodChip(option: MoodOption, on: Boolean, modifier: Modifier, click: () -> Unit) {
+    val palette = LocalPalette.current
+    Column(
+        modifier
+            .height(78.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (on) palette.cream else palette.card)
+            .clickable(onClick = click)
+            .padding(horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(option.emoji, fontSize = 22.sp)
+        Text(
+            option.label,
+            color = if (on) palette.creamFg else palette.fg,
+            fontFamily = Outfit,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+/**
+ * Pulses: send a hug/heartbeat to a friend and read the ones received. Both
+ * directions use /api/v1/pulses, so the other phone sees them too.
+ */
+@Composable
+private fun PulsesPage(vm: AppVm, model: Model) {
+    val palette = LocalPalette.current
+    var friendId by remember { mutableStateOf(model.friends.firstOrNull()?.id.orEmpty()) }
+    var picked by remember { mutableStateOf(PULSES.first().key) }
+    var noteText by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { vm.store.refreshPulses() }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        Text("Send a little something", color = palette.fg, fontFamily = Outfit, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp)
+        Text(
+            "It arrives on their phone with a notification.",
+            color = palette.muted,
+            fontFamily = Outfit,
+            fontSize = 14.sp,
+            modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+        )
+        FriendPick(model, setOf(friendId), true) { friendId = it }
+        Spacer(Modifier.height(14.dp))
+        PULSES.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { option ->
+                    PulseChip(option, picked == option.key, Modifier.weight(1f)) { picked = option.key }
+                }
+                repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Field(noteText, { noteText = it.take(80) }, "Add a few words (optional)")
+        Spacer(Modifier.height(14.dp))
+        CreamButton("Send") {
+            if (friendId.isBlank()) {
+                vm.say("Pick a friend first.")
+                return@CreamButton
+            }
+            val name = model.friend(friendId)?.name ?: "them"
+            vm.store.sendPulse(friendId, picked, noteText)
+            noteText = ""
+            vm.say("${pulseLabel(picked)} sent to $name.")
+        }
+        SectionLabel("Received")
+        if (model.pulses.isEmpty()) {
+            Text(
+                "Nothing yet. Pulses from your circle show up here.",
+                color = palette.muted,
+                fontFamily = Outfit,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        } else {
+            model.pulses.take(40).forEach { pulse ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(pulseEmoji(pulse.kind), fontSize = 26.sp)
+                    Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                        Text(pulse.fromName.ifBlank { "Friend" }, color = palette.fg, fontFamily = Outfit, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            pulseLabel(pulse.kind) + if (pulse.note.isNotBlank()) " · ${pulse.note}" else "",
+                            color = palette.muted,
+                            fontFamily = Outfit,
+                            fontSize = 13.sp,
+                        )
+                    }
+                    Text(relTime(pulse.at), color = palette.muted, fontFamily = Outfit, fontSize = 12.sp)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Choice("Refresh", false, Modifier.fillMaxWidth()) { vm.store.refreshPulses() }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun PulseChip(option: MoodOption, on: Boolean, modifier: Modifier, click: () -> Unit) {
+    val palette = LocalPalette.current
+    Row(
+        modifier
+            .height(52.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (on) palette.cream else palette.card)
+            .clickable(onClick = click)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(option.emoji, fontSize = 20.sp)
+        Text(
+            option.label,
+            color = if (on) palette.creamFg else palette.fg,
+            fontFamily = Outfit,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 8.dp),
+        )
     }
 }
 

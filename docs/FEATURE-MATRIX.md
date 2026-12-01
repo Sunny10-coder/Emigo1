@@ -78,8 +78,10 @@ produced by `gradle :app:assembleDebug`.
 | --- | --- | --- |
 | Moods (set, expire, clear) | Locally tested (API) | Private history recorded |
 | Mood visible to friends only | Locally tested | Stranger → 403 |
-| Mood UI | Not built | API ready; no screen yet |
+| Mood UI (Android) | Compiled | `Screen.Mood`: 12 moods, optional note, 1h/8h/1d expiry, clear, friends' current moods |
+| Mood shortcut on Home | Compiled | Mood strip in the header opens the mood screen |
 | Pulses (hug, tap, heartbeat, …) | Locally tested (API) | 10 kinds, 60/hour per pair |
+| Pulse UI (Android) | Compiled | `Screen.Pulses`: friend picker, 10 kinds, note, received list |
 | Pulse haptics on Android | Not built | |
 | Love notes / scheduled letters | Not built | Tables exist, no scheduler |
 | Countdowns | Not built | Table exists |
@@ -127,8 +129,8 @@ produced by `gradle :app:assembleDebug`.
 | Both exchange voice messages | ⛔ not built |
 | Mutually accepted partner connection | ⛔ not built |
 | Shared countdown displayed | ⛔ not built |
-| Mood synchronises between clients | ✅ API |
-| Virtual interaction reaches recipient | ✅ API |
+| Mood synchronises between clients | ✅ API; Android screen compiled, not executed |
+| Virtual interaction reaches recipient | ✅ API; Android pulse screen compiled, not executed |
 | Shared drawing | ⛔ not built |
 | Multiplayer game | ⛔ not built |
 | Scheduled letter becomes available | ⛔ not built |
@@ -149,7 +151,9 @@ produced by `gradle :app:assembleDebug`.
 1. Run the APK on an emulator/device; fix whatever only appears at runtime.
 2. Replace the JSON cache with Room + WorkManager so background sync survives
    process death.
-3. Build the mood/pulse/notes screens on the existing API.
+3. Run the mood and pulse screens on a device against the shared backend — they
+   are compiled but never executed, so runtime layout and network behaviour are
+   unverified.
 4. Add partner links, countdowns and the scheduled-letter worker.
 5. Wire FCM (needs a Firebase project) for widget refresh without polling.
 6. Add TURN credentials before shipping WebRTC calls.

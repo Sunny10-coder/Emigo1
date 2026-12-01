@@ -252,8 +252,20 @@ class Api(private val session: Session) {
         call(
             "PUT",
             "/api/v1/moods",
-            JSONObject().put("mood", mood).put("note", note).put("expiresInMinutes", minutes),
+            JSONObject()
+                .put("mood", mood)
+                .put("note", note)
+                .put("audience", "friends")
+                .put("expiresInMinutes", minutes),
         )
+
+    /** My own published mood. */
+    suspend fun myMood() = call("GET", "/api/v1/moods")
+
+    /** A friend's mood; the server checks the friendship. */
+    suspend fun mood(userId: String) = call("GET", "/api/v1/moods/$userId")
+
+    suspend fun pulses(since: Int) = call("GET", "/api/v1/pulses?since=$since")
 
     suspend fun updateProfile(name: String, username: String, bio: String) =
         call(
