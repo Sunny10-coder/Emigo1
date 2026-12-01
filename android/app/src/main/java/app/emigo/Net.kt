@@ -290,6 +290,40 @@ class Api(private val session: Session) {
 
     suspend fun disconnectPair() = call("DELETE", "/api/v1/pair")
 
+    // ── shared dashboard (Emigo 3.0) ─────────────────────────────────────────
+    // Every one of these is scoped server-side to the verified active pairing.
+
+    suspend fun together() = call("GET", "/api/v1/together")
+
+    suspend fun togetherCheckIn(mood: String, note: String = "") =
+        call("POST", "/api/v1/together/checkins", JSONObject().put("mood", mood).put("note", note))
+
+    suspend fun togetherAddTask(title: String) =
+        call("POST", "/api/v1/together/tasks", JSONObject().put("title", title))
+
+    suspend fun togetherSetTask(id: Int, done: Boolean) =
+        call("POST", "/api/v1/together/tasks/$id", JSONObject().put("done", done))
+
+    suspend fun togetherRemoveTask(id: Int) = call("DELETE", "/api/v1/together/tasks/$id")
+
+    suspend fun togetherSaveDates(
+        meetingAt: String?,
+        meetingTitle: String,
+        occasionAt: String?,
+        occasionTitle: String,
+    ) = call(
+        "PUT",
+        "/api/v1/together/dates",
+        JSONObject()
+            .put("meetingAt", meetingAt ?: JSONObject.NULL)
+            .put("meetingTitle", meetingTitle)
+            .put("occasionAt", occasionAt ?: JSONObject.NULL)
+            .put("occasionTitle", occasionTitle),
+    )
+
+    suspend fun togetherAnswer(answer: String) =
+        call("POST", "/api/v1/together/answers", JSONObject().put("answer", answer))
+
     suspend fun updateProfile(name: String, username: String, bio: String) =
         call(
             "PATCH",

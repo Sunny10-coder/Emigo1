@@ -14,7 +14,7 @@
  *     primary key), which also makes concurrent accepts safe;
  *   • ending a pairing revokes the shared access it created.
  */
-import type { Sql } from "@/lib/db";
+import { withTransaction, type Sql } from "@/lib/db";
 import { displayName, ensureProfile, iso, notify, num, text } from "./shared.server";
 
 export class PairError extends Error {
@@ -342,75 +342,102 @@ export async function requestPair(
 }
 
 /**
- * Accept a pending pairing. The two `pair_members` inserts are what actually
- * bind the accounts: the primary key makes a concurrent second accept fail, and
- * the losing side is rolled back so nobody ends up half-paired.
+ * Accept a pending pairing.
+ *
+ * The whole accept runs in one transaction: the link row is locked, both
+ * memberships are claimed, the link is activated and the surviving side effects
+ * (friendship, other pending requests, invites, notification) are written
+ * together. If any step fails — a concurrent accept won the primary key, or
+ * either person is already paired — nothing at all is committed, so a pairing
+ * can never be left half-open.
  */
 export async function acceptPair(
   sql: Sql,
   me: string,
   linkId: number,
 ): Promise<{ ok: true; partnerId: string }> {
-  const rows = await sql<{ requester_id: string; partner_id: string; status: string }>`
-    select requester_id, partner_id, status from partner_links
-    where id = ${linkId} and partner_id = ${me}
-  `;
-  const link = rows[0];
-  if (!link) throw new PairError(404, "not_found", "That request is gone.");
-  if (link.status !== "pending") {
-    throw new PairError(409, "already_handled", "That request was already handled.");
-  }
+  try {
+    return await withTransaction(sql, async (tx) => {
+      const rows = await tx<{ requester_id: string; partner_id: string; status: string }>`
+        select requester_id, partner_id, status from partner_links
+        where id = ${linkId} and partner_id = ${me}
+        for update
+      `;
+      const link = rows[0];
+      if (!link) throw new PairError(404, "not_found", "That request is gone.");
+      if (link.status !== "pending") {
+        throw new PairError(409, "already_handled", "That request was already handled.");
+      }
 
-  const claimed = await sql<{ user_id: string }>`
-    insert into pair_members (user_id, link_id)
-    values (${me}, ${linkId}), (${link.requester_id}, ${linkId})
-    on conflict (user_id) do nothing
-    returning user_id
-  `;
-  if (claimed.length !== 2) {
-    await sql`delete from pair_members where link_id = ${linkId}`;
-    await sql`
-      update partner_links set status = 'declined'
-      where id = ${linkId} and status = 'pending'
-    `;
-    throw new PairError(
-      409,
-      "already_paired",
-      "One of you is already paired with someone else, so this request can't be accepted.",
-    );
-  }
+      const taken = await tx<{ user_id: string }>`
+        select user_id from pair_members
+        where user_id in (${me}, ${link.requester_id}) and link_id <> ${linkId}
+      `;
+      if (taken.length > 0) {
+        throw new PairError(
+          409,
+          "already_paired",
+          "One of you is already paired with someone else, so this request can't be accepted.",
+        );
+      }
 
-  await sql`
-    update partner_links
-    set status = 'active', accepted_at = now(), started_on = current_date
-    where id = ${linkId} and status = 'pending'
-  `;
-  // Pairing implies the connection both people need for moods, moments and
-  // messages: one friendship, both directions, idempotent.
-  await sql`
-    insert into friendships (user_id, friend_id)
-    values (${me}, ${link.requester_id}), (${link.requester_id}, ${me})
-    on conflict (user_id, friend_id) do nothing
-  `;
-  // Any other open request either of them had is no longer possible.
-  await sql`
-    update partner_links set status = 'declined'
-    where status = 'pending' and (requester_id = ${me} or partner_id = ${me}
-      or requester_id = ${link.requester_id} or partner_id = ${link.requester_id})
-  `;
-  await sql`
-    delete from pair_invites
-    where user_id in (${me}, ${link.requester_id}) and used_at is null
-  `;
-  await notify(
-    sql,
-    link.requester_id,
-    "pair",
-    "You're connected",
-    `${await displayName(sql, me)} said yes.`,
-    "pair",
-  );
-  return { ok: true, partnerId: link.requester_id };
+      const claimed = await tx<{ user_id: string }>`
+        insert into pair_members (user_id, link_id)
+        values (${me}, ${linkId}), (${link.requester_id}, ${linkId})
+        on conflict (user_id) do nothing
+        returning user_id
+      `;
+      if (claimed.length !== 2) {
+        throw new PairError(
+          409,
+          "already_paired",
+          "One of you is already paired with someone else, so this request can't be accepted.",
+        );
+      }
+
+      await tx`
+        update partner_links
+        set status = 'active', accepted_at = now(), started_on = current_date
+        where id = ${linkId} and status = 'pending'
+      `;
+      // Pairing implies the connection both people need for moods, moments and
+      // messages: one friendship, both directions, idempotent.
+      await tx`
+        insert into friendships (user_id, friend_id)
+        values (${me}, ${link.requester_id}), (${link.requester_id}, ${me})
+        on conflict (user_id, friend_id) do nothing
+      `;
+      // Any other open request either of them had is no longer possible.
+      await tx`
+        update partner_links set status = 'declined'
+        where status = 'pending' and (requester_id = ${me} or partner_id = ${me}
+          or requester_id = ${link.requester_id} or partner_id = ${link.requester_id})
+      `;
+      await tx`
+        delete from pair_invites
+        where user_id in (${me}, ${link.requester_id}) and used_at is null
+      `;
+      await notify(
+        tx,
+        link.requester_id,
+        "pair",
+        "You're connected",
+        `${await displayName(tx, me)} said yes.`,
+        "pair",
+      );
+      return { ok: true as const, partnerId: link.requester_id };
+    });
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    if (code === "23505") {
+      throw new PairError(
+        409,
+        "already_paired",
+        "One of you is already paired with someone else, so this request can't be accepted.",
+      );
+    }
+    throw error;
+  }
 }
 
 export async function declinePair(sql: Sql, me: string, linkId: number): Promise<{ ok: true }> {

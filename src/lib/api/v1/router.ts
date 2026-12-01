@@ -30,6 +30,15 @@ import {
   notify,
   num,
 } from "@/lib/emigo/shared.server";
+import {
+  addTask,
+  answerQuestion,
+  loadTogether,
+  removeTask,
+  saveCheckIn,
+  saveDates,
+  setTaskDone,
+} from "@/lib/emigo/together.server";
 import { MAX_IMAGE_BYTES, mediaStore, mediaUrl } from "@/lib/media/store";
 import { OPENAPI } from "./openapi";
 import {
@@ -1289,6 +1298,51 @@ export async function handleV1(request: Request): Promise<Response> {
         }
         if (method === "GET") {
           return json({ items: await listPulses(sql, userId, cursor(url.searchParams.get("since"))) });
+        }
+        break;
+      }
+
+      case "together": {
+        // One active pairing, one shared dashboard. Every handler resolves the
+        // pairing server-side; nothing here trusts a link or user id from input.
+        const action = segments[1] ?? "";
+        if (!action) {
+          if (method === "GET") return json(await loadTogether(sql, userId));
+          break;
+        }
+        if (action === "checkins" && method === "POST") {
+          const body = await readJson(request);
+          return json(await saveCheckIn(sql, userId, { mood: body.mood, note: body.note }));
+        }
+        if (action === "tasks") {
+          if (method === "POST" && !segments[2]) {
+            const body = await readJson(request);
+            return json(await addTask(sql, userId, { title: body.title }), 201);
+          }
+          if (segments[2]) {
+            const id = int(segments[2], 0, 1, 2_000_000_000);
+            if (method === "POST" || method === "PATCH") {
+              const body = await readJson(request);
+              return json(await setTaskDone(sql, userId, id, bool(body.done)));
+            }
+            if (method === "DELETE") return json(await removeTask(sql, userId, id));
+          }
+          break;
+        }
+        if (action === "dates" && (method === "PUT" || method === "POST")) {
+          const body = await readJson(request);
+          return json(
+            await saveDates(sql, userId, {
+              meetingAt: body.meetingAt,
+              meetingTitle: body.meetingTitle,
+              occasionAt: body.occasionAt,
+              occasionTitle: body.occasionTitle,
+            }),
+          );
+        }
+        if (action === "answers" && method === "POST") {
+          const body = await readJson(request);
+          return json(await answerQuestion(sql, userId, { answer: body.answer }));
         }
         break;
       }

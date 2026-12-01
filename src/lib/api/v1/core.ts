@@ -11,6 +11,7 @@ import type { Sql } from "@/lib/db";
 import { auth } from "@/lib/auth/server";
 import { authConfigured, DEV_USER_ID } from "@/lib/auth/verify.server";
 import { PairError } from "@/lib/emigo/pairing.server";
+import { TogetherError } from "@/lib/emigo/together.server";
 
 export class HttpError extends Error {
   readonly status: number;
@@ -47,6 +48,9 @@ export function errorResponse(error: unknown): Response {
     );
   }
   if (error instanceof PairError) {
+    return json({ error: { code: error.code, message: error.message } }, error.status);
+  }
+  if (error instanceof TogetherError) {
     return json({ error: { code: error.code, message: error.message } }, error.status);
   }
   const message = error instanceof Error ? error.message : "";

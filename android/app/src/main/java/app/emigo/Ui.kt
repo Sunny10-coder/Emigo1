@@ -104,15 +104,15 @@ import androidx.core.view.WindowCompat
 import java.io.File
 import java.util.Calendar
 
-private val Sun = Color(0xFFFFDF00)
-private val Ink = Color(0xFF141414)
+internal val Sun = Color(0xFFFFDF00)
+internal val Ink = Color(0xFF141414)
 private val Peach = Color(0xFFF3C3A4)
 private val Lilac = Color(0xFFD4C2F3)
-private val Mint = Color(0xFFB7E3C6)
+internal val Mint = Color(0xFFB7E3C6)
 private val Sky = Color(0xFFB9D6F6)
-private val Blush = Color(0xFFF3B7C6)
+internal val Blush = Color(0xFFF3B7C6)
 
-private data class Palette(
+internal data class Palette(
     val bg: Color,
     val fg: Color,
     val muted: Color,
@@ -125,9 +125,9 @@ private data class Palette(
 
 private val DarkPalette = Palette(Color.Black, Color.White, Color(0xFF929292), Color(0xFF353535), Color(0xFF151515), Color(0xFF2C2C2C), Color(0xFFFCFAF5), Ink)
 private val LightPalette = Palette(Color(0xFFF4F1EA), Ink, Color(0xFF6D6A64), Color(0xFFE6E1D6), Color(0xFFFFFDF8), Color(0xFFDDD6C8), Ink, Color(0xFFFCFAF5))
-private val LocalPalette = staticCompositionLocalOf { DarkPalette }
+internal val LocalPalette = staticCompositionLocalOf { DarkPalette }
 
-private val Outfit = FontFamily(
+internal val Outfit = FontFamily(
     Font(R.font.outfit, FontWeight.Normal, FontStyle.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
     Font(R.font.outfit, FontWeight.Medium, FontStyle.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
     Font(R.font.outfit, FontWeight.SemiBold, FontStyle.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
@@ -469,6 +469,8 @@ private fun HomePage(vm: AppVm, model: Model) {
             }
             PairCard(model.pair) { vm.go(Screen.Pair) }
             Spacer(Modifier.height(16.dp))
+            TogetherSection(vm, model)
+            Spacer(Modifier.height(16.dp))
             CreamButton("Find friends") { vm.go(Screen.Friends) }
             Text(
                 "When a friend shares a photo, it shows up here and on the Emigo widget on your home screen.",
@@ -481,6 +483,7 @@ private fun HomePage(vm: AppVm, model: Model) {
     }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         PairCard(model.pair) { vm.go(Screen.Pair) }
+        TogetherSection(vm, model)
         feed.forEach { moment ->
             val friend = model.friend(moment.authorId)
             Column(Modifier.clickable { vm.go(Screen.Moment(moment.id)) }) {

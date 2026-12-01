@@ -762,6 +762,8 @@ class Store(private val app: Context, val api: Api, val session: Session) {
         scope.launch {
             val reply = api.disconnectPair()
             if (reply.ok) {
+                together.value = null
+                togetherIssue.value = null
                 loadPair()
                 sync()
                 note("Disconnected", "Your own photos and messages are still yours.", true)
@@ -769,6 +771,80 @@ class Store(private val app: Context, val api: Api, val session: Session) {
                 note("Couldn't disconnect", reply.message() ?: "Try again.", false)
             }
         }
+    }
+
+    /** The shared dashboard, loaded from `/api/v1/together`. Server truth, re-read on every action. */
+    val together = MutableStateFlow<TogetherView?>(null)
+    val togetherBusy = MutableStateFlow<String?>(null)
+    val togetherIssue = MutableStateFlow<String?>(null)
+
+    /**
+     * Load the dashboard. The pairing and its scope are decided by the server;
+     * a 409 `not_paired` reply simply leaves the section empty.
+     */
+    suspend fun refreshTogether(): String? = withContext(Dispatchers.IO) {
+        if (!session.signedIn) return@withContext null
+        val reply = api.together()
+        if (!reply.ok || reply.body == null) {
+            val message = reply.message() ?: "Couldn't open your shared space."
+            togetherIssue.value = message
+            return@withContext message
+        }
+        together.value = parseTogether(reply.body!!)
+        togetherIssue.value = null
+        null
+    }
+
+    /** Run one dashboard mutation; the server answers with the fresh, scoped state. */
+    private fun togetherAction(key: String, block: suspend () -> ApiReply) {
+        scope.launch {
+            togetherBusy.value = key
+            val reply = block()
+            val body = reply.body
+            if (reply.ok && body != null) {
+                together.value = parseTogether(body)
+                togetherIssue.value = null
+            } else {
+                togetherIssue.value = reply.message() ?: "That didn't save. Try again."
+            }
+            togetherBusy.value = null
+        }
+    }
+
+    fun checkIn(mood: String, noteText: String) =
+        togetherAction("checkin") { api.togetherCheckIn(mood, noteText.trim().take(140)) }
+
+    fun addTogetherTask(title: String) {
+        val clean = title.trim().take(80)
+        if (clean.length < 2) {
+            togetherIssue.value = "Give the to-do a name."
+            return
+        }
+        togetherAction("add-task") { api.togetherAddTask(clean) }
+    }
+
+    fun setTogetherTask(id: Int, done: Boolean) = togetherAction("task-$id") {
+        api.togetherSetTask(id, done)
+    }
+
+    fun removeTogetherTask(id: Int) = togetherAction("del-$id") { api.togetherRemoveTask(id) }
+
+    fun saveTogetherDates(
+        meetingAt: String?,
+        meetingTitle: String,
+        occasionAt: String?,
+        occasionTitle: String,
+    ) = togetherAction("dates") {
+        api.togetherSaveDates(meetingAt, meetingTitle.take(60), occasionAt, occasionTitle.take(60))
+    }
+
+    fun answerTogether(text: String) {
+        val clean = text.trim().take(280)
+        if (clean.isEmpty()) {
+            togetherIssue.value = "Write a line before saving."
+            return
+        }
+        togetherAction("answer") { api.togetherAnswer(clean) }
     }
 
     private fun note(title: String, body: String, read: Boolean) {
@@ -783,6 +859,8 @@ class Store(private val app: Context, val api: Api, val session: Session) {
     fun signOut() {
         scope.launch { api.signOut() }
         session.clear()
+        together.value = null
+        togetherIssue.value = null
         reset()
     }
 

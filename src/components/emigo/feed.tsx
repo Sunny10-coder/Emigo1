@@ -5,6 +5,7 @@ import type { Album, FeedItem, FriendCard, MomentDetail } from "@/lib/emigo/type
 import { shareJpegFile } from "@/lib/emigo/images";
 import { relTime } from "@/lib/emigo/time";
 import { Avatar, errText } from "./bits";
+import { TogetherPanel } from "./together-panel";
 import type { Bag } from "./nav";
 
 export function HomeScreen({ bag }: { bag: Bag }) {
@@ -23,6 +24,10 @@ export function HomeScreen({ bag }: { bag: Bag }) {
   ];
   const pair = bag.home.pair;
   const link = pair.link;
+  const paired = Boolean(link && link.direction === "active");
+  const together = paired ? (
+    <TogetherPanel onPair={() => bag.go({ name: "pair" })} onMemories={() => bag.go({ name: "memories" })} />
+  ) : null;
   const pairCard = (
     <button
       type="button"
@@ -69,6 +74,7 @@ export function HomeScreen({ bag }: { bag: Bag }) {
     return (
       <div className="pt-4 space-y-4">
         {pairCard}
+        {together}
         <div className="relative overflow-hidden rounded-card">
           <div className="grid grid-cols-2">
             <img src="/emigo/cafe.jpg" alt="" className="h-40 w-full object-cover blur-sm" />
@@ -96,6 +102,7 @@ export function HomeScreen({ bag }: { bag: Bag }) {
   return (
     <div className="space-y-4 pt-4">
       {pairCard}
+      {together}
       {banners.map((banner) => (
         <button
           key={`${banner.href}-${banner.title}-${banner.body}`}

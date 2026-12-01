@@ -262,3 +262,71 @@ export type ExportPack = {
   messagesSent: number;
   note: string;
 };
+
+/* ── Together dashboard (Emigo 3.0) ─────────────────────────────────────────
+ * Shared between the web server functions, the REST API and the Android app's
+ * JSON contract. Everything here is scoped to one active pairing.
+ */
+
+export type MoodId = "radiant" | "good" | "steady" | "tired" | "low";
+
+export type TogetherCheckInView = {
+  mood: MoodId;
+  note: string;
+  day: string;
+  at: string | null;
+};
+
+export type TogetherTask = {
+  id: number;
+  title: string;
+  done: boolean;
+  doneAt: string | null;
+  mine: boolean;
+};
+
+export type TogetherMemory = {
+  id: number;
+  caption: string;
+  thumb: string | null;
+  createdAt: string;
+};
+
+export type TogetherQuestion = {
+  day: string;
+  prompt: string;
+  mine: string | null;
+  theirs: string | null;
+};
+
+export type TogetherDate = {
+  at: string;
+  title: string;
+  days: number;
+};
+
+export type TogetherState = {
+  partner: {
+    userId: string;
+    displayName: string;
+    username: string;
+    avatarData: string | null;
+    mood: MoodId | null;
+    moodNote: string;
+    lastCheckInAt: string | null;
+  };
+  startedOn: string | null;
+  daysTogether: number | null;
+  checkIn: {
+    mine: TogetherCheckInView | null;
+    theirs: TogetherCheckInView | null;
+    streak: number;
+    checkedInToday: boolean;
+  };
+  nextMeeting: TogetherDate | null;
+  occasion: TogetherDate | null;
+  tasks: TogetherTask[];
+  question: TogetherQuestion;
+  memories: TogetherMemory[];
+  unreadMessages: number;
+};
