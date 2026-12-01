@@ -3,3 +3,13 @@ node_modules/
 .github_repo
 .env
 .env.*
+.data/
+android/local.properties
+android/.gradle/
+android/app/build/
+android/build/
+*.keystore
+*.apk
+.vercel/
+screenshots/smoke*.png
+screenshots/smoke*.json

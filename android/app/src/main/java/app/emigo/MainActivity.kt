@@ -45,6 +45,52 @@ class AppVm(app: android.app.Application) : AndroidViewModel(app) {
     val stack = mutableStateListOf<Screen>(Screen.Main)
     var tab by mutableStateOf(Tab.Home)
     var banner by mutableStateOf("")
+    var authed by mutableStateOf(store.signedIn)
+
+    /** Foreground sync: keeps chats, moments and widget photos fresh. */
+    init {
+        viewModelScope.launch {
+            while (true) {
+                if (authed) store.sync()
+                delay(SYNC_INTERVAL_MS)
+            }
+        }
+    }
+
+    /**
+     * Sign in (or create an account) against the shared Emigo backend, then pull
+     * this account's data. Nothing is granted locally that the server did not
+     * return.
+     */
+    fun authenticate(email: String, password: String, name: String, register: Boolean, done: () -> Unit) {
+        viewModelScope.launch {
+            if (email.isBlank() || password.length < 8) {
+                say("Use a valid email and a password of 8+ characters.")
+                done()
+                return@launch
+            }
+            val reply = if (register) {
+                store.api.signUp(name.ifBlank { "Friend" }, email, password)
+            } else {
+                store.api.signIn(email, password)
+            }
+            if (!reply.ok) {
+                say(reply.message() ?: "Couldn't sign in.")
+                done()
+                return@launch
+            }
+            authed = true
+            val issue = store.sync()
+            if (issue != null) say(issue)
+            store.api.registerDevice(null)
+            done()
+        }
+    }
+
+    fun signOut() {
+        store.signOut()
+        authed = false
+    }
 
     fun go(screen: Screen) {
         stack.add(screen)
@@ -99,6 +145,10 @@ class AppVm(app: android.app.Application) : AndroidViewModel(app) {
             delay(900)
             block()
         }
+    }
+
+    private companion object {
+        const val SYNC_INTERVAL_MS = 20_000L
     }
 }
 

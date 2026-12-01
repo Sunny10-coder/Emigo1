@@ -5,7 +5,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import androidx.exifinterface.media.ExifInterface
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.Instant
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -124,6 +130,13 @@ fun Model.widgetMoment(slot: WidgetSlot): Moment? {
     return filtered.maxByOrNull { it.at }
 }
 
+/** Parse an ISO-8601 timestamp from the API into epoch millis. */
+fun parseTime(value: String): Long = try {
+    if (value.isBlank()) System.currentTimeMillis() else Instant.parse(value).toEpochMilli()
+} catch (_: Exception) {
+    System.currentTimeMillis()
+}
+
 fun relTime(at: Long): String {
     val delta = System.currentTimeMillis() - at
     if (delta < 60_000) return "Just now"
@@ -136,11 +149,16 @@ fun relTime(at: Long): String {
 
 private val ASSETS = listOf("cafe.jpg", "dusk.jpg", "window.jpg", "friends.jpg")
 
-class Store(private val app: Context) {
+class Store(private val app: Context, val api: Api, val session: Session) {
     private val root = File(app.filesDir, "emigo").apply { mkdirs() }
     private val media = File(root, "media").apply { mkdirs() }
     private val file = File(root, "state.json")
     val state = MutableStateFlow(readFile())
+
+    /** True when a server session exists; the UI gates on this. */
+    val signedIn: Boolean get() = session.signedIn
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun update(widgets: Boolean = true, block: (Model) -> Model) {
         synchronized(this) {
@@ -259,51 +277,189 @@ class Store(private val app: Context) {
         return "Maya, Omar, and Lina are in."
     }
 
+    // ── remote actions ───────────────────────────────────────────────────────
+
+    /**
+     * Connection requests go through the shared backend: the other person has
+     * to accept on their own account. Nothing is invented locally.
+     */
     fun addByCode(raw: String): String {
         val code = raw.trim()
         val me = state.value.profile ?: return "Create your profile first."
         if (code.equals(me.code, true)) return "That's your code."
-        val known = when (code.uppercase()) {
-            "MAYA" -> Triple("maya", "Maya", "maya")
-            "OMAR" -> Triple("omar", "Omar", "omar")
-            "LINA" -> Triple("lina", "Lina", "lina")
-            else -> null
-        }
-        if (known != null) return addKnown(known.first, known.second, known.third, sample = true)
-        if (!me.requestsOpen && !me.discoverable) return "Invites are limited to people with your code."
-        val username = code.lowercase().filter { it.isLetterOrDigit() || it == '_' }.take(16)
-        if (username.length < 3) return "That code is too short."
-        return addKnown(username, username.replaceFirstChar { it.uppercase() }, username, sample = false)
+        if (code.length < 3) return "That code is too short."
+        scope.launch { sendRequestFor(code) }
+        return "Sending…"
     }
 
     fun addCustom(name: String, username: String): String {
         val clean = username.lowercase().filter { it.isLetterOrDigit() || it == '_' }.take(16)
         if (name.isBlank() || clean.length < 3) return "Add a name and a username."
-        return addKnown(clean, name.trim().take(40), clean, sample = false)
+        scope.launch { sendRequestFor(clean) }
+        return "Sending…"
     }
 
-    private fun addKnown(id: String, name: String, username: String, sample: Boolean): String {
-        if (state.value.blocked.any { it.id == id }) return "Unblock @$username first."
-        if (state.value.friends.any { it.id == id }) return "$name is already here."
-        update { m ->
-            var cursor = m.assetCursor
-            val moments = m.moments.toMutableList()
-            val messages = m.messages.toMutableList()
-            if (sample) {
-                val path = copyAsset(ASSETS[cursor % ASSETS.size])
-                cursor += 1
-                moments += Moment(nid(), id, path, "Newest photo", System.currentTimeMillis(), "")
-                messages += Msg(nid(), id, false, "Hey, it's $name.", null, System.currentTimeMillis(), false)
-            }
-            m.copy(
-                friends = m.friends + Friend(id, name, username, sample, unread = sample),
-                moments = moments,
-                messages = messages,
-                assetCursor = cursor,
-                notes = listOf(Note(nid(), "Friend added", name, System.currentTimeMillis(), "album:$id", false)) + m.notes,
+    private suspend fun sendRequestFor(code: String) {
+        val reply = api.requestFriend(code)
+        if (!reply.ok) {
+            note("Couldn't send that request", reply.message() ?: "Try again.", false)
+            return
+        }
+        note("Request sent", "They'll appear here once they accept.", false)
+        sync()
+    }
+
+    fun acceptRequest(requestId: Int) {
+        scope.launch {
+            val reply = api.respondRequest(requestId, accept = true)
+            if (reply.ok) sync() else note("Couldn't accept", reply.message() ?: "Try again.", false)
+        }
+    }
+
+    fun declineRequest(requestId: Int) {
+        scope.launch { api.respondRequest(requestId, accept = false) }
+    }
+
+    /** Pull everything this account is allowed to see, and cache it for offline use. */
+    suspend fun sync(): String? = withContext(Dispatchers.IO) {
+        if (!session.signedIn) return@withContext "Sign in first."
+        val reply = api.sync(0)
+        val body = reply.body
+        if (!reply.ok || body == null) {
+            return@withContext reply.message() ?: "Couldn't reach Emigo."
+        }
+        val meBlock = body.optJSONObject("me") ?: return@withContext "Unexpected server reply."
+        val user = meBlock.optJSONObject("user")
+        val settings = meBlock.optJSONObject("settings")
+        val selfId = user?.optString("id").orEmpty().ifBlank { session.userId ?: "me" }
+
+        val threads = body.optJSONArray("threads").objects()
+        val unread = threads.associate { it.optString("friendId") to it.optInt("unread") }
+
+        val friends = body.optJSONArray("friends").objects().map { row ->
+            val id = row.optString("userId")
+            Friend(
+                id = id,
+                name = row.optString("displayName"),
+                username = row.optString("username"),
+                sample = false,
+                unread = (unread[id] ?: 0) > 0,
             )
         }
-        return "Added $name."
+
+        val moments = body.optJSONArray("moments").objects().mapNotNull { row ->
+            momentFrom(row, selfId)
+        }
+
+        // Messages for the most recent conversations, so chats work offline.
+        val loaded = mutableListOf<Msg>()
+        threads.sortedByDescending { it.optString("lastAt") }.take(8).forEach { thread ->
+            val friendId = thread.optString("friendId")
+            val replyMessages = api.messages(friendId, 40)
+            replyMessages.arr("items")?.objects()?.forEach { row ->
+                loaded += Msg(
+                    id = row.optString("clientId").ifBlank { "s${row.optInt("id")}" },
+                    friendId = friendId,
+                    mine = row.optBoolean("mine"),
+                    text = row.optString("body"),
+                    image = row.optString("imageData").ifBlank { null }?.let { it },
+                    at = parseTime(row.optString("createdAt")),
+                    read = !row.optString("readAt").isBlank(),
+                )
+            }
+        }
+
+        val pulses = body.optJSONArray("pulses").objects().map { row ->
+            Note(
+                id = "pulse-${row.optInt("id")}",
+                title = row.optString("fromName"),
+                body = row.optString("kind").replace('_', ' '),
+                at = parseTime(row.optString("createdAt")),
+                href = "home",
+                read = row.optBoolean("seen"),
+            )
+        }
+
+        val profile = Profile(
+            name = user?.optString("displayName").orEmpty(),
+            username = user?.optString("username").orEmpty(),
+            bio = user?.optString("bio").orEmpty(),
+            code = user?.optString("inviteCode").orEmpty(),
+            avatar = null,
+            notifications = settings?.optBoolean("notifications", true) ?: true,
+            light = state.value.profile?.light ?: false,
+            discoverable = user?.optBoolean("discoverable", true) ?: true,
+            requestsOpen = (user?.optString("requestsMode") ?: "everyone") == "everyone",
+        )
+
+        update { m ->
+            m.copy(
+                profile = profile,
+                friends = friends,
+                moments = moments,
+                messages = loaded,
+                notes = pulses + m.notes.filterNot { it.id.startsWith("pulse-") },
+            )
+        }
+        null
+    }
+
+    private suspend fun momentFrom(row: org.json.JSONObject, selfId: String): Moment? {
+        val id = row.optInt("id")
+        if (id <= 0) return null
+        val mediaUrl = row.optString("mediaUrl")
+        val inline = row.optString("imageData")
+        val path = when {
+            mediaUrl.isNotBlank() -> mediaBytesToFile(mediaUrl, "m$id")
+            inline.startsWith("data:image") -> base64ToFile(inline, "m$id")
+            else -> null
+        } ?: return null
+        return Moment(
+            id = "m$id",
+            authorId = row.optString("authorId"),
+            path = path,
+            caption = row.optString("caption"),
+            at = parseTime(row.optString("createdAt")),
+            reaction = "",
+        )
+    }
+
+    private suspend fun mediaBytesToFile(mediaUrl: String, name: String): String? {
+        val target = File(media, "$name.jpg")
+        val bytes = api.mediaBytes(mediaUrl) ?: return null
+        return try {
+            FileOutputStream(target).use { it.write(bytes) }
+            target.absolutePath
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun base64ToFile(dataUrl: String, name: String): String? {
+        return try {
+            val payload = dataUrl.substringAfter(",")
+            val bytes = android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
+            val target = File(media, "$name.jpg")
+            FileOutputStream(target).use { it.write(bytes) }
+            target.absolutePath
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun note(title: String, body: String, read: Boolean) {
+        update(widgets = false) { m ->
+            m.copy(
+                notes = listOf(Note(nid(), title, body, System.currentTimeMillis(), "home", read)) + m.notes,
+            )
+        }
+    }
+
+    /** Sign out: clear the session, the cached data and the widget photos. */
+    fun signOut() {
+        scope.launch { api.signOut() }
+        session.clear()
+        reset()
     }
 
     fun unfriend(id: String) {
@@ -401,8 +557,20 @@ class Store(private val app: Context) {
     fun sendChat(friendId: String, text: String) {
         val clean = text.trim().take(500)
         if (clean.isEmpty()) return
+        val clientId = nid()
+        // Optimistic local copy with a client id, so a retry cannot duplicate it.
         update(widgets = false) { m ->
-            m.copy(messages = listOf(Msg(nid(), friendId, true, clean, null, System.currentTimeMillis(), true)) + m.messages)
+            m.copy(messages = listOf(Msg(clientId, friendId, true, clean, null, System.currentTimeMillis(), false)) + m.messages)
+        }
+        scope.launch {
+            val reply = api.sendMessage(friendId, clean, clientId)
+            if (reply.ok) {
+                update(widgets = false) { m ->
+                    m.copy(messages = m.messages.map { if (it.id == clientId) it.copy(read = true) else it })
+                }
+            } else {
+                note("Message not sent", reply.message() ?: "It will retry when you reconnect.", false)
+            }
         }
     }
 

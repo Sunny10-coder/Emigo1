@@ -166,7 +166,13 @@ fun EmigoRoot(vm: AppVm) {
             ),
             typography = type(),
         ) {
-            if (model.profile == null) SetupPage(vm) else Shell(vm, model)
+            if (!vm.authed) {
+                AuthPage(vm)
+            } else if (model.profile == null) {
+                SetupPage(vm)
+            } else {
+                Shell(vm, model)
+            }
         }
     }
 }
@@ -647,6 +653,7 @@ private fun SettingsPage(vm: AppVm, model: Model) {
             val send = Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             context.startActivity(Intent.createChooser(send, "Export"))
         }
+        SettingRow("Sign out") { vm.signOut() }
         SettingRow("Delete this phone's copy") { confirm = true }
         SectionLabel("Support")
         SettingRow("Help") { vm.go(Screen.Help) }
@@ -720,10 +727,8 @@ private fun AskPage(vm: AppVm, model: Model, id: String?) {
                 vm.say("Pick a friend.")
                 return@CreamButton
             }
-            val askId = vm.store.sendAsk(friendId, prompt)
-            val sample = model.friend(friendId)?.sample == true
-            vm.say(if (sample) "Asked. A photo is on the way." else "Asked. They'll see it when accounts connect.")
-            if (sample) vm.later { vm.store.fulfillAsk(askId) }
+            vm.store.sendAsk(friendId, prompt)
+            vm.say("Asked. They'll see it when accounts connect.")
             vm.back()
         }
     }
@@ -743,9 +748,7 @@ private fun PingPage(vm: AppVm, model: Model) {
                 return@CreamButton
             }
             vm.store.sendPing(friendId)
-            val sample = model.friend(friendId)?.sample == true
             vm.say("Pinged.")
-            if (sample) vm.later { vm.store.pong(friendId) }
             vm.back()
         }
     }
@@ -781,8 +784,7 @@ private fun PollPage(vm: AppVm, model: Model, id: String?) {
                 vm.say("Add both options and a friend.")
                 return@CreamButton
             }
-            val pollId = vm.store.sendPoll(friendId, a, b)
-            if (model.friend(friendId)?.sample == true) vm.later { vm.store.fulfillPoll(pollId) }
+            vm.store.sendPoll(friendId, a, b)
             vm.say("Sent.")
             vm.back()
         }
@@ -967,7 +969,7 @@ private fun FriendsPage(vm: AppVm, model: Model) {
         Text("Your code", color = palette.muted, fontFamily = Outfit)
         Text(me?.code ?: "", color = palette.fg, fontFamily = Outfit, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp)
         Text("Sample codes on this phone: MAYA, OMAR, LINA.", color = palette.muted, fontFamily = Outfit, fontSize = 13.sp, modifier = Modifier.padding(bottom = 12.dp))
-        CreamButton("Add Maya, Omar, and Lina") { vm.say(vm.store.addSampleCircle()) }
+
         Spacer(Modifier.height(16.dp))
         Field(code, { code = it }, "Add with a code")
         Spacer(Modifier.height(8.dp))
@@ -989,7 +991,7 @@ private fun FriendsPage(vm: AppVm, model: Model) {
             Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable { vm.go(Screen.Album(friend.id)) }) {
                     Text(friend.name, color = palette.fg, fontFamily = Outfit, fontWeight = FontWeight.Bold)
-                    Text("@${friend.username}" + if (friend.sample) " · on this phone" else "", color = palette.muted, fontFamily = Outfit, fontSize = 13.sp)
+                    Text("@${friend.username}", color = palette.muted, fontFamily = Outfit, fontSize = 13.sp)
                 }
                 Text("Remove", color = palette.fg, fontFamily = Outfit, modifier = Modifier.clickable { vm.store.unfriend(friend.id) }.padding(8.dp))
             }
@@ -1036,7 +1038,7 @@ private fun WidgetsPage(vm: AppVm, model: Model) {
             }
         }
         Spacer(Modifier.height(8.dp))
-        CreamButton("Receive a new photo") { vm.say(vm.store.receiveNextSample()) }
+
         Text("Sample friends reply on this phone so you can watch the widget change. A photo stays until the next one, or until you remove that friend.", color = palette.muted, fontFamily = Outfit, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
     }
 }
@@ -1239,7 +1241,6 @@ private fun ThreadPage(vm: AppVm, model: Model, friendId: String) {
                 val outgoing = text
                 vm.store.sendChat(friendId, outgoing)
                 text = ""
-                if (friend.sample && outgoing.isNotBlank()) vm.later { vm.store.sampleReply(friendId) }
             }
         }
     }
@@ -1474,4 +1475,67 @@ private fun dayLabel(at: Long): String {
     val today = Calendar.getInstance()
     if (day.get(Calendar.YEAR) == today.get(Calendar.YEAR) && day.get(Calendar.DAY_OF_YEAR) == today.get(Calendar.DAY_OF_YEAR)) return "Today"
     return "${day.get(Calendar.MONTH) + 1}/${day.get(Calendar.DAY_OF_MONTH)}"
+}
+
+/**
+ * Sign in to the shared Emigo backend. The account created here also works in
+ * the web app — same backend, same data.
+ */
+@Composable
+private fun AuthPage(vm: AppVm) {
+    val palette = LocalPalette.current
+    var register by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var server by remember { mutableStateOf(vm.store.session.baseUrl) }
+    var busy by remember { mutableStateOf(false) }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .imePadding()
+            .padding(24.dp),
+    ) {
+        Spacer(Modifier.height(48.dp))
+        Text("Emigo", color = palette.fg, fontFamily = Outfit, fontWeight = FontWeight.ExtraBold, fontSize = 40.sp)
+        Text(
+            "Stay close, wherever you are.",
+            color = palette.muted,
+            fontFamily = Outfit,
+            fontSize = 16.sp,
+            modifier = Modifier.padding(top = 6.dp, bottom = 28.dp),
+        )
+        if (register) {
+            Field(name, { name = it }, "Your name")
+            Spacer(Modifier.height(10.dp))
+        }
+        Field(email, { email = it }, "Email")
+        Spacer(Modifier.height(10.dp))
+        Field(password, { password = it }, "Password (8+ characters)")
+        Spacer(Modifier.height(10.dp))
+        Field(server, { server = it }, "Server address")
+        Spacer(Modifier.height(20.dp))
+        CreamButton(if (busy) "Please wait…" else if (register) "Create account" else "Sign in") {
+            if (busy) return@CreamButton
+            busy = true
+            vm.store.session.baseUrl = server
+            vm.authenticate(email, password, name, register) { busy = false }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            if (register) "I already have an account" else "Create an account",
+            color = palette.cream,
+            fontFamily = Outfit,
+            modifier = Modifier.clickable { register = !register },
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "This account is shared with the Emigo web app. The server defaults to the emulator's host address — change it when testing on a real phone.",
+            color = palette.muted,
+            fontFamily = Outfit,
+            fontSize = 12.sp,
+        )
+    }
 }
