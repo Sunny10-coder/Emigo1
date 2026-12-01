@@ -1,0 +1,42 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "emigo-staging",
+  "main": ".output/server/index.mjs",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+
+  // Built by `npm run build:cloudflare` (nitro `cloudflare_module` preset).
+  "assets": {
+    "directory": ".output/public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+
+  // Every row the app reads or writes lives in D1 (see migrations/d1/).
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "emigo-staging",
+      "database_id": "57e5ff29-b31a-45ff-9f28-928b2a0de52a",
+      "migrations_dir": "migrations/d1"
+    }
+  ],
+
+  // Private media bucket. Never given a public r2.dev host or custom domain:
+  // bytes are served only by the authenticated /api/v1/media/:id route.
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "emigo-staging-media"
+    }
+  ],
+
+  // Non-secret configuration. Secrets (BETTER_AUTH_SECRET, AUTH_BROKER_*)
+  // are set with `wrangler secret put`, never committed.
+  "vars": {
+    "DB_BACKEND": "d1",
+    "MEDIA_DRIVER": "r2",
+    "APP_ENV": "staging"
+  }
+}

@@ -356,6 +356,85 @@ export async function acceptPair(
   me: string,
   linkId: number,
 ): Promise<{ ok: true; partnerId: string }> {
+  if (!sql.transaction && sql.batch) {
+    // D1 has no interactive transactions. Read first for a precise error, then
+    // commit every write as one atomic `batch()`. What actually decides the race
+    // is the schema: the `pair_not_pending` trigger on partner_links, the
+    // pair_members primary key (one partner per account) and the unique open-link
+    // index. Any of those aborts the whole batch, so no half-open pairing is
+    // possible.
+    const rows = await sql<{ requester_id: string; partner_id: string; status: string }>`
+      select requester_id, partner_id, status from partner_links
+      where id = ${linkId} and partner_id = ${me}
+    `;
+    const link = rows[0];
+    if (!link) throw new PairError(404, "not_found", "That request is gone.");
+    if (link.status !== "pending") {
+      throw new PairError(409, "already_handled", "That request was already handled.");
+    }
+    const taken = await sql<{ user_id: string }>`
+      select user_id from pair_members
+      where user_id in (${me}, ${link.requester_id}) and link_id <> ${linkId}
+    `;
+    if (taken.length > 0) {
+      throw new PairError(
+        409,
+        "already_paired",
+        "One of you is already paired with someone else, so this request can't be accepted.",
+      );
+    }
+    try {
+      await sql.batch([
+        {
+          text: `update partner_links
+            set status = 'active', accepted_at = now(), started_on = current_date
+            where id = $1 and status = 'pending'`,
+          params: [linkId],
+        },
+        {
+          text: `insert into pair_members (user_id, link_id)
+            values ($1, $3), ($2, $3)`,
+          params: [me, link.requester_id, linkId],
+        },
+        {
+          text: `insert into friendships (user_id, friend_id)
+            values ($1, $2), ($2, $1) on conflict (user_id, friend_id) do nothing`,
+          params: [me, link.requester_id],
+        },
+        {
+          text: `update partner_links set status = 'declined'
+            where status = 'pending' and (requester_id = $1 or partner_id = $1
+              or requester_id = $2 or partner_id = $2)`,
+          params: [me, link.requester_id],
+        },
+        {
+          text: `delete from pair_invites
+            where user_id in ($1, $2) and used_at is null`,
+          params: [me, link.requester_id],
+        },
+        {
+          text: `insert into notifications (user_id, kind, title, body, href)
+            values ($1, 'pair', 'You''re connected', $2, 'pair')`,
+          params: [link.requester_id, `${await displayName(sql, me)} said yes.`],
+        },
+      ]);
+    } catch (error) {
+      const message = (error as Error).message ?? "";
+      if (message.includes("pair_not_pending")) {
+        throw new PairError(409, "already_handled", "That request was already handled.");
+      }
+      if (message.includes("pair_members")) {
+        throw new PairError(
+          409,
+          "already_paired",
+          "One of you is already paired with someone else, so this request can't be accepted.",
+        );
+      }
+      throw error;
+    }
+    return { ok: true as const, partnerId: link.requester_id };
+  }
+
   try {
     return await withTransaction(sql, async (tx) => {
       const rows = await tx<{ requester_id: string; partner_id: string; status: string }>`

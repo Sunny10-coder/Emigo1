@@ -19,28 +19,18 @@
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-export type MediaDriver = "local" | "s3";
+import {
+  isSafeKey,
+  MediaConfigError,
+  type MediaDriver,
+  type MediaStore,
+} from "./contract";
+import { R2MediaStore } from "./r2";
 
-export interface MediaStore {
-  readonly driver: MediaDriver;
-  put(key: string, bytes: Uint8Array): Promise<void>;
-  get(key: string): Promise<Uint8Array | null>;
-  remove(key: string): Promise<void>;
-}
-
-export class MediaConfigError extends Error {}
+export { isSafeKey, MediaConfigError };
+export type { MediaDriver, MediaStore };
 
 const LOCAL_ROOT = join(process.cwd(), ".data", "media");
-
-/**
- * Media keys are `<owner>/<uuid>.bin`. Reject traversal, absolute paths and
- * empty segments so a key can never escape the storage root.
- */
-export function isSafeKey(key: string): boolean {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,159}$/.test(key)) return false;
-  if (key.includes("..") || key.includes("//")) return false;
-  return key.split("/").every((part) => part.length > 0 && part !== ".");
-}
 
 class LocalMediaStore implements MediaStore {
   readonly driver = "local" as const;
@@ -112,7 +102,12 @@ let cached: MediaStore | null = null;
 export function mediaStore(): MediaStore {
   if (cached) return cached;
   const driver = (process.env.MEDIA_DRIVER ?? "local").trim().toLowerCase();
-  cached = driver === "s3" ? new S3MediaStore() : new LocalMediaStore();
+  cached =
+    driver === "r2"
+      ? (new R2MediaStore() as MediaStore)
+      : driver === "s3"
+        ? new S3MediaStore()
+        : new LocalMediaStore();
   return cached;
 }
 
