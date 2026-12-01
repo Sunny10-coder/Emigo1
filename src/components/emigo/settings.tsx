@@ -48,6 +48,19 @@ function Root({ bag }: { bag: Bag }) {
         </button>
         <Row title="Edit profile" onClick={() => bag.go({ name: "edit" })} />
       </Section>
+      <Section label="Connection">
+        <Row
+          title={bag.home.pair.link?.partner.displayName ?? "Your person"}
+          detail={
+            bag.home.pair.link?.direction === "active"
+              ? `${bag.home.pair.link.daysTogether} days together`
+              : bag.home.pair.link
+                ? "Request waiting"
+                : "Pair with one person, mutually"
+          }
+          onClick={() => bag.go({ name: "pair" })}
+        />
+      </Section>
       <Section label="Membership">
         <Row title="Emigo Gold" detail="Free" onClick={() => bag.go({ name: "gold" })} />
       </Section>

@@ -74,6 +74,54 @@ so signing out on one device does not silently keep the other alive forever —
 | `GET`/`POST` | `/blocks` | List / add a block (removes friendship) |
 | `DELETE` | `/blocks/{userId}` | Unblock |
 
+### The two-person connection
+
+One account can be paired with exactly one other account, and both sides have
+to agree. Locked by the database (`pair_members` primary key) as well as by these
+routes, so two concurrent accepts cannot produce a three-way pairing.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/pair` | `{link, invite, policy}` — active link, waiting request, live code |
+| `POST` | `/pair/invite` | Mint a single-use code valid for 7 days |
+| `POST` | `/pair/requests` | `{code}` → pending request the *other* person must accept |
+| `POST` | `/pair/{id}/accept` | Recipient accepts (creates the pairing + the friendship both clients need) |
+| `POST` | `/pair/{id}/decline` | Recipient declines |
+| `POST` | `/pair/{id}/cancel` | Requester withdraws a request |
+| `PATCH` | `/pair` | `{nickname?, relationshipName?, startedOn?}` |
+| `DELETE` | `/pair` | Disconnect; the response repeats the data-retention policy |
+
+`GET /pair` returns:
+
+```json
+{
+  "link": {
+    "id": 4,
+    "direction": "active",
+    "since": "2024-02-14",
+    "daysTogether": 1021,
+    "relationshipName": "Our little world",
+    "partner": {
+      "userId": "…", "displayName": "Sam", "username": "sam",
+      "nickname": "Sunshine", "nicknameForMe": "Bug",
+      "mood": "missing_you", "moodNote": "Two more weeks"
+    },
+    "createdAt": "2026-11-30T18:02:11.000Z"
+  },
+  "invite": null,
+  "policy": "Disconnecting frees both of you to pair with someone else. …"
+}
+```
+
+`direction` is `active`, `incoming` (they asked you), or `outgoing` (waiting).
+`link` is `null` when there is no pairing and no request. Redeeming a code does
+not connect anyone by itself; the request has to be accepted by its recipient.
+
+Disconnecting frees both accounts, clears the relationship name and nicknames,
+sets `policy` in the response, and removes the friendship — so private media,
+moods and moments the ex-partner could see stop resolving (403). Each person's
+own data stays theirs.
+
 ### Conversations
 
 | Method | Path | Purpose |
@@ -116,7 +164,7 @@ so signing out on one device does not silently keep the other alive forever —
 | `POST` | `/devices` | Register/refresh this device, optionally with a push token |
 | `DELETE` | `/devices/{id}` | Revoke |
 | `GET` | `/widgets/feed?friendId=&limit=` | Latest authorized photos for home-screen widgets |
-| `GET` | `/sync?since=` | One-call bootstrap: me, friends, threads, moments, pulses, widget feed |
+| `GET` | `/sync?since=` | One-call bootstrap: me, friends, threads, moments, pulses, pair, widget feed |
 
 `/sync` is what the Android app calls on launch and every 20 seconds: one round
 trip instead of six, and the response is already filtered by permission.
@@ -142,4 +190,5 @@ curl -s -X POST "$BASE/api/v1/moments" \
 
 `unauthorized`, `forbidden`, `not_found`, `invalid`, `invalid_json`, `too_large`,
 `unsupported`, `already_friends`, `already_handled`, `username_taken`,
-`rate_limited`, `internal`.
+`already_paired`, `incoming_exists`, `pending_exists`, `expired`, `rate_limited`,
+`internal`.

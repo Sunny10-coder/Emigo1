@@ -299,8 +299,53 @@ export const OPENAPI = {
       get: protectedOp("Incoming virtual interactions since a cursor"),
       post: protectedOp("Send a virtual interaction"),
     },
+    "/pair": {
+      get: protectedOp("Current two-person pairing: link, pending request, invite code"),
+      patch: protectedOp("Rename the relationship, your nickname for them, or its start date", {
+        requestBody: {
+          content: json({
+            type: "object",
+            properties: {
+              relationshipName: { type: "string", maxLength: 60 },
+              nickname: { type: "string", maxLength: 40 },
+              startedOn: { type: "string", format: "date" },
+            },
+          }),
+        },
+      }),
+      delete: protectedOp("Disconnect (frees both accounts, revokes shared access)"),
+    },
+    "/pair/invite": {
+      post: protectedOp("Mint a single-use pairing code (7 days)"),
+    },
+    "/pair/requests": {
+      post: protectedOp("Redeem a pairing code into a request the other person accepts", {
+        requestBody: {
+          content: json({
+            type: "object",
+            required: ["code"],
+            properties: { code: { type: "string", maxLength: 16 } },
+          }),
+        },
+      }),
+    },
+    "/pair/{id}/accept": {
+      post: protectedOp("Accept a pending pairing request (the recipient only)", {
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+      }),
+    },
+    "/pair/{id}/decline": {
+      post: protectedOp("Decline a pending pairing request", {
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+      }),
+    },
+    "/pair/{id}/cancel": {
+      post: protectedOp("Cancel a pairing request you sent", {
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+      }),
+    },
     "/sync": {
-      get: protectedOp("One-call bootstrap: me, friends, threads, moments, pulses, widget feed", {
+      get: protectedOp("One-call bootstrap: me, friends, threads, moments, pulses, pair, widget feed", {
         parameters: [{ name: "since", in: "query", schema: { type: "integer" } }],
       }),
     },

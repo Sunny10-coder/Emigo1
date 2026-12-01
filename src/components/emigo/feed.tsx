@@ -21,9 +21,54 @@ export function HomeScreen({ bag }: { bag: Bag }) {
     ...bag.home.polls,
     ...bag.home.pings,
   ];
+  const pair = bag.home.pair;
+  const link = pair.link;
+  const pairCard = (
+    <button
+      type="button"
+      onClick={() => bag.go({ name: "pair" })}
+      className="block w-full rounded-card bg-card p-4 text-left"
+    >
+      {link && link.direction === "active" ? (
+        <span className="flex items-center gap-3">
+          <Avatar src={link.partner.avatarData} name={link.partner.displayName} />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[11px] tracking-wide text-muted uppercase">
+              {link.relationshipName || "Your person"}
+            </span>
+            <span className="block truncate text-lg font-extrabold">
+              {link.partner.nickname || link.partner.displayName}
+            </span>
+            <span className="block truncate text-sm text-muted">
+              {link.daysTogether} {link.daysTogether === 1 ? "day" : "days"} together
+              {link.partner.mood ? ` · ${link.partner.mood.replace(/_/g, " ")}` : ""}
+            </span>
+          </span>
+        </span>
+      ) : link ? (
+        <span className="block">
+          <span className="block font-semibold">
+            {link.direction === "incoming"
+              ? `${link.partner.displayName} wants to be your person`
+              : `Waiting for ${link.partner.displayName}`}
+          </span>
+          <span className="block text-sm text-muted">
+            {link.direction === "incoming" ? "Tap to accept or decline" : "Tap to see the request"}
+          </span>
+        </span>
+      ) : (
+        <span className="block">
+          <span className="block font-semibold">Emigo is for two</span>
+          <span className="block text-sm text-muted">Pair with your person to open your private world</span>
+        </span>
+      )}
+    </button>
+  );
+
   if (empty) {
     return (
-      <div className="pt-4">
+      <div className="pt-4 space-y-4">
+        {pairCard}
         <div className="relative overflow-hidden rounded-card">
           <div className="grid grid-cols-2">
             <img src="/emigo/cafe.jpg" alt="" className="h-40 w-full object-cover blur-sm" />
@@ -50,6 +95,7 @@ export function HomeScreen({ bag }: { bag: Bag }) {
   }
   return (
     <div className="space-y-4 pt-4">
+      {pairCard}
       {banners.map((banner) => (
         <button
           key={`${banner.href}-${banner.title}-${banner.body}`}

@@ -18,6 +18,7 @@ import type {
   MemoryItem,
   MomentDetail,
   Note,
+  PairState,
   PersonRequest,
   PingItem,
   PollItem,
@@ -28,6 +29,16 @@ import type {
   WidgetMoment,
   WidgetSlot,
 } from "./types";
+import {
+  acceptPair,
+  cancelPair,
+  createPairInvite,
+  declinePair,
+  endPair,
+  pairState,
+  requestPair,
+  updatePair,
+} from "./pairing.server";
 import {
   assertFriends,
   assertJpeg,
@@ -652,6 +663,7 @@ export const loadHome = createServerFn({ method: "GET" })
     return {
       friendCount: meRow.friendCount,
       incoming: meRow.incoming,
+      pair: await pairState(sql, me),
       feed: feedRows.map(mapFeed),
       notifications: noteRows.map((row) => ({
         id: num(row.id),
@@ -1987,7 +1999,92 @@ export const deleteAccount = createServerFn({ method: "POST" })
     await sql`delete from feedback where user_id = ${me}`;
     await sql`delete from reports where reporter_id = ${me} or target_id = ${me}`;
     await sql`delete from user_settings where user_id = ${me}`;
+    await sql`delete from pair_members where user_id = ${me}`;
+    await sql`delete from pair_invites where user_id = ${me}`;
+    await sql`
+      delete from partner_links where requester_id = ${me} or partner_id = ${me}
+    `;
+    await sql`delete from moods where user_id = ${me}`;
+    await sql`delete from mood_history where user_id = ${me}`;
+    await sql`delete from pulses where from_user_id = ${me} or to_user_id = ${me}`;
+    await sql`delete from love_notes where from_user_id = ${me} or to_user_id = ${me}`;
+    await sql`delete from time_capsules where from_user_id = ${me} or to_user_id = ${me}`;
+    await sql`delete from countdowns where owner_id = ${me} or shared_with = ${me}`;
+    await sql`delete from devices where user_id = ${me}`;
+    await sql`delete from api_idempotency where user_id = ${me}`;
     await sql`delete from profiles where user_id = ${me}`;
     await sql`delete from "user" where id = ${me}`;
     return { ok: true };
+  });
+
+// ── the two-person connection ───────────────────────────────────────────────
+//
+// One account, one partner, mutually accepted. The same functions back
+// `/api/v1/pair`, so the web app and the Android app share every rule.
+
+export const readPair = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }): Promise<PairState> => {
+    const sql = await getSql();
+    return pairState(sql, context.userId);
+  });
+
+export const makePairInvite = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const sql = await getSql();
+    return createPairInvite(sql, context.userId);
+  });
+
+export const sendPairRequest = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input: { code: string }) => ({ code: text(input?.code, 16) }))
+  .handler(async ({ context, data }) => {
+    const sql = await getSql();
+    if (!data.code) throw new Error("Enter the code you were given.");
+    return requestPair(sql, context.userId, data.code);
+  });
+
+export const answerPair = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input: { id: number; accept: boolean }) => ({
+    id: num(input?.id),
+    accept: Boolean(input?.accept),
+  }))
+  .handler(async ({ context, data }) => {
+    const sql = await getSql();
+    if (!data.id) throw new Error("That request is gone.");
+    if (data.accept) return acceptPair(sql, context.userId, data.id);
+    return declinePair(sql, context.userId, data.id);
+  });
+
+export const cancelPairRequest = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((id: number) => num(id))
+  .handler(async ({ context, data: id }) => {
+    const sql = await getSql();
+    return cancelPair(sql, context.userId, id);
+  });
+
+export const savePair = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((input: { relationshipName?: string; nickname?: string; startedOn?: string }) => {
+    const patch: { relationshipName?: string; nickname?: string; startedOn?: string } = {};
+    if (input?.relationshipName !== undefined) {
+      patch.relationshipName = text(input.relationshipName, 60);
+    }
+    if (input?.nickname !== undefined) patch.nickname = text(input.nickname, 40);
+    if (input?.startedOn !== undefined) patch.startedOn = text(input.startedOn, 10);
+    return patch;
+  })
+  .handler(async ({ context, data }) => {
+    const sql = await getSql();
+    return updatePair(sql, context.userId, data);
+  });
+
+export const disconnectPair = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const sql = await getSql();
+    return endPair(sql, context.userId);
   });

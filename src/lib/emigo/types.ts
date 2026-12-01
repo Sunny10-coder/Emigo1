@@ -90,6 +90,34 @@ export type Banner = {
   href: string;
 };
 
+export type PartnerCard = {
+  userId: string;
+  displayName: string;
+  username: string;
+  avatarData: string | null;
+  nickname: string;
+  nicknameForMe: string;
+  mood: string | null;
+  moodNote: string;
+};
+
+/** The one person this account is paired with, or a request waiting on one. */
+export type PairLink = {
+  id: number;
+  direction: "active" | "incoming" | "outgoing";
+  since: string | null;
+  daysTogether: number;
+  relationshipName: string;
+  partner: PartnerCard;
+  createdAt: string;
+};
+
+export type PairState = {
+  link: PairLink | null;
+  invite: { code: string; expiresAt: string; link: string } | null;
+  policy: string;
+};
+
 export type HomeData = {
   friendCount: number;
   incoming: PersonRequest[];
@@ -99,6 +127,7 @@ export type HomeData = {
   togethers: Banner[];
   polls: Banner[];
   pings: Banner[];
+  pair: PairState;
 };
 
 export type Thread = {

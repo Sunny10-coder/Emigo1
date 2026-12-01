@@ -116,6 +116,36 @@ data class Pulse(
     val seen: Boolean,
 )
 
+/** The one person this account is paired with, as the server describes them. */
+data class Partner(
+    val id: String,
+    val name: String,
+    val nickname: String,
+    val nicknameForMe: String,
+    val mood: String?,
+    val moodNote: String,
+)
+
+/**
+ * The two-person connection. `direction` is "active" when the pairing is agreed,
+ * "incoming" when they asked us, "outgoing" while we wait, and blank when there
+ * is no pairing at all. Mirrors /api/v1/pair.
+ */
+data class Pairing(
+    val linkId: Int = 0,
+    val direction: String = "",
+    val since: String = "",
+    val days: Int = 0,
+    val relationship: String = "",
+    val partner: Partner? = null,
+    val createdAt: Long = 0L,
+    val policy: String = "",
+    val inviteCode: String = "",
+    val inviteUntil: Long = 0L,
+) {
+    val active: Boolean get() = direction == "active"
+}
+
 data class MoodOption(val key: String, val label: String, val emoji: String)
 
 /** The mood keys `/api/v1/moods` accepts, with a face for each. */
@@ -176,6 +206,8 @@ data class Model(
     /** Moods friends have shared, refreshed when the mood screen opens. */
     val friendMoods: List<Mood> = emptyList(),
     val pulses: List<Pulse> = emptyList(),
+    /** The two-person pairing: link, pending request and invite code. */
+    val pair: Pairing = Pairing(),
     val widgets: List<WidgetSlot> = emptyList(),
     val widgetNames: Boolean = true,
     val widgetFit: Boolean = false,
@@ -479,12 +511,15 @@ class Store(private val app: Context, val api: Api, val session: Session) {
             requestsOpen = (user?.optString("requestsMode") ?: "everyone") == "everyone",
         )
 
+        val pairing = pairingFrom(body.optJSONObject("pair"))
+
         update { m ->
             m.copy(
                 profile = profile,
                 friends = friends,
                 moments = moments,
                 messages = loaded,
+                pair = pairing,
                 notes = pulses + m.notes.filterNot { it.id.startsWith("pulse-") },
                 mood = ownKey,
                 moodNote = ownNote,
@@ -643,6 +678,97 @@ class Store(private val app: Context, val api: Api, val session: Session) {
 
     fun refreshPulses() {
         scope.launch { loadPulses() }
+    }
+
+    // ── the two-person connection ────────────────────────────────────────────
+
+    /** Pull the pairing state: active link, waiting request, invite code. */
+    suspend fun loadPair(): String? = withContext(Dispatchers.IO) {
+        if (!session.signedIn) return@withContext "Sign in first."
+        val reply = api.pair()
+        if (!reply.ok) return@withContext reply.message() ?: "Couldn't reach Emigo."
+        val pairing = pairingFrom(reply.body)
+        update(widgets = false) { m -> m.copy(pair = pairing) }
+        null
+    }
+
+    fun refreshPair() {
+        scope.launch { loadPair() }
+    }
+
+    /** Mint a single-use code. Only sharing it invites anyone; nothing connects yet. */
+    fun createPairInvite() {
+        scope.launch {
+            val reply = api.pairInvite()
+            if (reply.ok) {
+                loadPair()
+                note("Pairing code ready", "Share it with your person. It works once.", true)
+            } else {
+                note("Couldn't create a code", reply.message() ?: "Try again.", false)
+            }
+        }
+    }
+
+    /** Redeem their code into a request they still have to accept. */
+    fun requestPair(code: String) {
+        val clean = code.trim().uppercase().take(16)
+        if (clean.length < 4) {
+            note("Code too short", "Enter the pairing code you were given.", false)
+            return
+        }
+        scope.launch {
+            val reply = api.requestPair(clean)
+            if (reply.ok) {
+                loadPair()
+                note("Request sent", "They decide whether to accept.", true)
+            } else {
+                note("Couldn't send that", reply.message() ?: "Try again.", false)
+            }
+        }
+    }
+
+    fun answerPair(id: Int, accept: Boolean) {
+        if (id <= 0) return
+        scope.launch {
+            val reply = api.answerPair(id, accept)
+            if (reply.ok) {
+                loadPair()
+                note(if (accept) "You're connected" else "Request declined", "", true)
+            } else {
+                note("Couldn't do that", reply.message() ?: "Try again.", false)
+            }
+        }
+    }
+
+    fun cancelPair(id: Int) {
+        if (id <= 0) return
+        scope.launch {
+            val reply = api.cancelPair(id)
+            if (reply.ok) loadPair()
+            else note("Couldn't cancel", reply.message() ?: "Try again.", false)
+        }
+    }
+
+    fun savePair(nickname: String, relationship: String) {
+        scope.launch {
+            val reply = api.savePair(nickname.trim().take(40), relationship.trim().take(60))
+            if (reply.ok) loadPair()
+            else note("Couldn't save", reply.message() ?: "Try again.", false)
+        }
+    }
+
+    /** Voluntary disconnection. The server also revokes shared access. */
+    fun disconnectPair() {
+        scope.launch {
+            val reply = api.disconnectPair()
+            if (reply.ok) {
+                loadPair()
+                sync()
+                note("Disconnected", "Your own photos and messages are still yours.", true)
+            } else {
+                note("Couldn't disconnect", reply.message() ?: "Try again.", false)
+            }
+        }
     }
 
     private fun note(title: String, body: String, read: Boolean) {
@@ -1011,6 +1137,7 @@ class Store(private val app: Context, val api: Api, val session: Session) {
         put("moodNote", m.moodNote)
         put("moodAt", m.moodAt)
         put("pulses", JSONArray(m.pulses.map { pulseJson(it) }))
+        put("pair", pairJson(m.pair))
         put("widgets", JSONArray(m.widgets.map { JSONObject().put("id", it.id).put("friendId", it.friendId ?: JSONObject.NULL) }))
         put("widgetNames", m.widgetNames)
         put("widgetFit", m.widgetFit)
@@ -1064,6 +1191,7 @@ class Store(private val app: Context, val api: Api, val session: Session) {
             mood = json.optString("mood").ifBlank { null },
             moodNote = json.optString("moodNote"),
             moodAt = json.optLong("moodAt"),
+            pair = pairingFrom(json.optJSONObject("pair")),
             pulses = json.optJSONArray("pulses").objects().map {
                 Pulse(
                     it.optInt("id"),
@@ -1128,6 +1256,59 @@ private fun togetherJson(t: Together) = JSONObject()
 private fun JSONArray?.objects(): List<JSONObject> {
     if (this == null) return emptyList()
     return List(length()) { index -> optJSONObject(index) }.filterNotNull()
+}
+
+/** Map `/api/v1/pair` (and the `pair` block of `/sync`) into the cache model. */
+private fun pairingFrom(json: JSONObject?): Pairing {
+    if (json == null) return Pairing()
+    val link = json.optJSONObject("link")
+    val invite = json.optJSONObject("invite")
+    val partner = link?.optJSONObject("partner")?.let {
+        Partner(
+            id = it.optString("userId"),
+            name = it.optString("displayName"),
+            nickname = it.optString("nickname"),
+            nicknameForMe = it.optString("nicknameForMe"),
+            mood = it.optString("mood").ifBlank { null },
+            moodNote = it.optString("moodNote"),
+        )
+    }
+    return Pairing(
+        linkId = link?.optInt("id") ?: 0,
+        direction = link?.optString("direction").orEmpty(),
+        since = link?.optString("since").orEmpty(),
+        days = link?.optInt("daysTogether") ?: 0,
+        relationship = link?.optString("relationshipName").orEmpty(),
+        partner = partner,
+        createdAt = if (link == null) 0L else parseTime(link.optString("createdAt")),
+        policy = json.optString("policy"),
+        inviteCode = invite?.optString("code").orEmpty(),
+        inviteUntil = if (invite == null) 0L else parseTime(invite.optString("expiresAt")),
+    )
+}
+
+private fun pairJson(p: Pairing) = JSONObject().apply {
+    put("linkId", p.linkId)
+    put("direction", p.direction)
+    put("since", p.since)
+    put("days", p.days)
+    put("relationship", p.relationship)
+    put("createdAt", p.createdAt)
+    put("policy", p.policy)
+    put("inviteCode", p.inviteCode)
+    put("inviteUntil", p.inviteUntil)
+    put(
+        "partner",
+        p.partner?.let {
+            JSONObject()
+                .put("id", it.id)
+                .put("name", it.name)
+                .put("nickname", it.nickname)
+                .put("nicknameForMe", it.nicknameForMe)
+                .put("mood", it.mood ?: "")
+                .put("moodNote", it.moodNote)
+        } ?: JSONObject.NULL,
+    )
 }
 
 private fun nid() = UUID.randomUUID().toString()

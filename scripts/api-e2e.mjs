@@ -282,6 +282,171 @@ async function main() {
     sync.status === 200 && Boolean(sync.data.me) && Array.isArray(sync.data.friends),
   );
 
+  // ── 8b. the two-person connection ─────────────────────────────────────────
+  const carol = await signUp("carol");
+  const dave = await signUp("dave");
+  const eve = await signUp("eve");
+
+  const emptyPair = await call("/api/v1/pair", { token: carol.token });
+  check(
+    "new account has no pairing",
+    emptyPair.status === 200 && emptyPair.data.link === null,
+    JSON.stringify(emptyPair.data),
+  );
+
+  const invite = await call("/api/v1/pair/invite", { token: carol.token, method: "POST" });
+  check(
+    "pairing code minted",
+    invite.status === 201 && typeof invite.data.code === "string" && invite.data.code.length >= 6,
+    JSON.stringify(invite.data),
+  );
+  check("pairing code has a deep link", String(invite.data.link).startsWith("emigo://pair"));
+
+  const ownCode = await call("/api/v1/pair/requests", {
+    token: carol.token,
+    method: "POST",
+    body: { code: invite.data.code },
+  });
+  check("own pairing code rejected", ownCode.status === 400, `got ${ownCode.status}`);
+
+  const request = await call("/api/v1/pair/requests", {
+    token: dave.token,
+    method: "POST",
+    body: { code: invite.data.code },
+  });
+  check("pairing request created", request.status === 201, JSON.stringify(request.data));
+
+  const reuse = await call("/api/v1/pair/requests", {
+    token: eve.token,
+    method: "POST",
+    body: { code: invite.data.code },
+  });
+  check("pairing code is single use", reuse.status === 404, `got ${reuse.status}`);
+
+  const carolPending = await call("/api/v1/pair", { token: carol.token });
+  check(
+    "recipient sees an incoming request",
+    carolPending.data.link?.direction === "incoming" &&
+      carolPending.data.link?.partner.userId === dave.id,
+  );
+  const linkId = carolPending.data.link?.id;
+
+  const davePair = await call("/api/v1/pair", { token: dave.token });
+  check("requester sees a waiting request", davePair.data.link?.direction === "outgoing");
+
+  const selfAccept = await call(`/api/v1/pair/${linkId}/accept`, {
+    token: dave.token,
+    method: "POST",
+  });
+  check("requester cannot accept their own request", selfAccept.status === 404, `got ${selfAccept.status}`);
+
+  const thirdPartyAccept = await call(`/api/v1/pair/${linkId}/accept`, {
+    token: eve.token,
+    method: "POST",
+  });
+  check("third party cannot accept", thirdPartyAccept.status === 404, `got ${thirdPartyAccept.status}`);
+
+  const pairAccepted = await call(`/api/v1/pair/${linkId}/accept`, {
+    token: carol.token,
+    method: "POST",
+  });
+  check("paired after mutual acceptance", pairAccepted.status === 200, JSON.stringify(pairAccepted.data));
+
+  const carolPair = await call("/api/v1/pair", { token: carol.token });
+  check(
+    "both sides become active",
+    carolPair.data.link?.direction === "active" && carolPair.data.link?.partner.userId === dave.id,
+  );
+  check("days together starts at zero", carolPair.data.link?.daysTogether === 0);
+
+  const secondInvite = await call("/api/v1/pair/invite", { token: carol.token, method: "POST" });
+  check("paired account cannot mint another code", secondInvite.status === 409, `got ${secondInvite.status}`);
+
+  const eveInvite = await call("/api/v1/pair/invite", { token: eve.token, method: "POST" });
+  const thirdWheel = await call("/api/v1/pair/requests", {
+    token: dave.token,
+    method: "POST",
+    body: { code: eveInvite.data.code },
+  });
+  check("third participant rejected", thirdWheel.status === 409, `got ${thirdWheel.status}`);
+
+  const carolFriends = await call("/api/v1/friends", { token: carol.token });
+  check(
+    "pairing implies the connection both clients need",
+    carolFriends.data.items.some((f) => f.userId === dave.id),
+  );
+
+  const renamed = await call("/api/v1/pair", {
+    token: carol.token,
+    method: "PATCH",
+    body: { nickname: "Sunshine", relationshipName: "Our little world", startedOn: "2024-02-14" },
+  });
+  check(
+    "nickname and relationship name saved",
+    renamed.data.link?.partner.nickname === "Sunshine" &&
+      renamed.data.link?.relationshipName === "Our little world",
+    JSON.stringify(renamed.data.link),
+  );
+  check("days together follows the start date", renamed.data.link?.daysTogether > 0);
+
+  const daveView = await call("/api/v1/pair", { token: dave.token });
+  check(
+    "the other side sees their name for me",
+    daveView.data.link?.partner.nicknameForMe === "Sunshine",
+    JSON.stringify(daveView.data.link),
+  );
+
+  const futureDate = await call("/api/v1/pair", {
+    token: carol.token,
+    method: "PATCH",
+    body: { startedOn: "2999-01-01" },
+  });
+  check("future start date rejected", futureDate.status === 400, `got ${futureDate.status}`);
+
+  // Shared access follows the pairing: revoke it and the partner loses media.
+  const pairUpload = await fetch(`${BASE}/api/v1/media`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${carol.token}`, "content-type": "image/jpeg" },
+    body: bytes,
+  });
+  const pairMedia = await pairUpload.json();
+  const pairMoment = await call("/api/v1/moments", {
+    token: carol.token,
+    method: "POST",
+    body: { recipientIds: [dave.id], caption: "For you", mediaId: pairMedia.id },
+  });
+  const daveSeesMedia = await fetch(`${BASE}/api/v1/media/${pairMedia.id}`, {
+    headers: { authorization: `Bearer ${dave.token}` },
+  });
+  check("partner can see a shared moment", daveSeesMedia.status === 200);
+
+  const ended = await call("/api/v1/pair", { token: dave.token, method: "DELETE" });
+  check("disconnect succeeds", ended.status === 200 && Boolean(ended.data.policy), JSON.stringify(ended.data));
+
+  const afterEnd = await call("/api/v1/pair", { token: dave.token });
+  check("disconnect clears the pairing", afterEnd.data.link === null);
+
+  const carolAfterEnd = await call("/api/v1/pair", { token: carol.token });
+  check("both sides are freed", carolAfterEnd.data.link === null);
+
+  const revokedMedia = await fetch(`${BASE}/api/v1/media/${pairMedia.id}`, {
+    headers: { authorization: `Bearer ${dave.token}` },
+  });
+  check(
+    "disconnect revokes shared media access",
+    revokedMedia.status === 403,
+    `got ${revokedMedia.status}`,
+  );
+
+  const carolMomentsAfter = await call("/api/v1/moments", { token: dave.token });
+  check(
+    "disconnected partner no longer sees the moment",
+    carolMomentsAfter.data.items.every((m) => m.id !== pairMoment.data.id),
+  );
+
+  const reInvite = await call("/api/v1/pair/invite", { token: carol.token, method: "POST" });
+  check("a freed account can pair again", reInvite.status === 201, `got ${reInvite.status}`);
+
   // ── 9. validation + rate limiting ────────────────────────────────────────
   const badMood = await call("/api/v1/moods", {
     token: alice.token,

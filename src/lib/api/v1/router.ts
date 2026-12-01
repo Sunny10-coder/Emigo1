@@ -13,6 +13,16 @@
 import { getSql } from "@/lib/db";
 import { canSeeSharedMoment } from "@/lib/emigo/privacy";
 import {
+  acceptPair,
+  cancelPair,
+  createPairInvite,
+  declinePair,
+  endPair,
+  pairState,
+  requestPair,
+  updatePair,
+} from "@/lib/emigo/pairing.server";
+import {
   assertFriends,
   displayName,
   ensureProfile,
@@ -754,6 +764,10 @@ async function setMood(
   if (!allowed.includes(input.mood)) {
     throw new HttpError(400, "invalid", "Pick a supported mood.");
   }
+  const audiences = ["friends", "partner", "private"];
+  if (!audiences.includes(input.audience)) {
+    throw new HttpError(400, "invalid", "Choose who can see this mood.");
+  }
   if (input.mood === "clear") {
     await sql`delete from moods where user_id = ${me}`;
     return { mood: null };
@@ -1205,6 +1219,62 @@ export async function handleV1(request: Request): Promise<Response> {
         break;
       }
 
+      case "pair": {
+        if (method === "GET" && segments.length === 1) {
+          return json(await pairState(sql, userId));
+        }
+        if (method === "POST" && segments[1] === "invite") {
+          const invite = await createPairInvite(sql, userId);
+          await audit(sql, userId, "pair.invite");
+          return json(invite, 201);
+        }
+        if (method === "POST" && segments[1] === "requests") {
+          const body = await readJson(request);
+          const code = str(body.code, "code", 16, { required: true });
+          const result = await runIdempotent(sql, userId, idem, "pair.request", () =>
+            requestPair(sql, userId, code),
+          );
+          await audit(sql, userId, "pair.request", String(result.id));
+          return json(result, 201);
+        }
+        if (method === "POST" && segments.length === 3) {
+          const linkId = int(segments[1], 0, 1, Number.MAX_SAFE_INTEGER);
+          if (segments[2] === "accept") {
+            const result = await acceptPair(sql, userId, linkId);
+            await audit(sql, userId, "pair.accept", String(linkId));
+            return json({ ...result, state: await pairState(sql, userId) });
+          }
+          if (segments[2] === "decline") {
+            const result = await declinePair(sql, userId, linkId);
+            await audit(sql, userId, "pair.decline", String(linkId));
+            return json(result);
+          }
+          if (segments[2] === "cancel") {
+            return json(await cancelPair(sql, userId, linkId));
+          }
+        }
+        if (method === "PATCH") {
+          const body = await readJson(request);
+          const patch: { relationshipName?: string; nickname?: string; startedOn?: string } = {};
+          if (body.relationshipName !== undefined) {
+            patch.relationshipName = str(body.relationshipName, "relationshipName", 60);
+          }
+          if (body.nickname !== undefined) {
+            patch.nickname = str(body.nickname, "nickname", 40);
+          }
+          if (body.startedOn !== undefined) {
+            patch.startedOn = str(body.startedOn, "startedOn", 10);
+          }
+          return json(await updatePair(sql, userId, patch));
+        }
+        if (method === "DELETE" && segments.length === 1) {
+          const result = await endPair(sql, userId);
+          await audit(sql, userId, "pair.end");
+          return json(result);
+        }
+        break;
+      }
+
       case "pulses": {
         if (method === "POST") {
           const body = await readJson(request);
@@ -1232,6 +1302,7 @@ export async function handleV1(request: Request): Promise<Response> {
           const moments = await listMoments(sql, userId, DEFAULT_LIMIT, 0, "");
           const pulses = await listPulses(sql, userId, since);
           const widget = await widgetFeed(sql, userId, "", 3);
+          const pair = await pairState(sql, userId);
           return json({
             serverTime: new Date().toISOString(),
             me,
@@ -1240,6 +1311,7 @@ export async function handleV1(request: Request): Promise<Response> {
             moments: moments.items,
             pulses,
             widget,
+            pair,
             cursor: { pulses: pulses.at(-1)?.id ?? since },
           });
         }

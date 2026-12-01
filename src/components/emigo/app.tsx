@@ -9,6 +9,7 @@ import { ChatScreen, ThreadScreen } from "./chat";
 import { MemoriesScreen } from "./memories";
 import { FriendsScreen, SetupScreen } from "./people";
 import { AskScreen, DoodleScreen, PingScreen, PollScreen, ShareScreen, TogetherScreen } from "./share";
+import { PairScreen } from "./pair";
 import { SettingsScreen } from "./settings";
 import { WidgetScreen } from "./widgets";
 import { Header, Wordmark, errText } from "./bits";
@@ -204,6 +205,7 @@ export function EmigoApp() {
         {view.name === "together" ? <TogetherScreen bag={bag} id={view.id} /> : null}
         {view.name === "doodle" ? <DoodleScreen bag={bag} /> : null}
         {view.name === "widgets" ? <WidgetScreen bag={bag} /> : null}
+        {view.name === "pair" ? <PairScreen bag={bag} /> : null}
       </div>
       {showsNav(view) ? (
         <nav className="relative border-t border-line bg-nav px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]" aria-label="Primary">

@@ -10,6 +10,7 @@
 import type { Sql } from "@/lib/db";
 import { auth } from "@/lib/auth/server";
 import { authConfigured, DEV_USER_ID } from "@/lib/auth/verify.server";
+import { PairError } from "@/lib/emigo/pairing.server";
 
 export class HttpError extends Error {
   readonly status: number;
@@ -44,6 +45,9 @@ export function errorResponse(error: unknown): Response {
       { error: { code: error.code, message: error.message } },
       error.status,
     );
+  }
+  if (error instanceof PairError) {
+    return json({ error: { code: error.code, message: error.message } }, error.status);
   }
   const message = error instanceof Error ? error.message : "";
   // Errors thrown by the shared access helpers are user-facing 4xx conditions.

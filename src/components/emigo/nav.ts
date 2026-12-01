@@ -6,6 +6,7 @@ export type View =
   | { name: "memories" }
   | { name: "chat" }
   | { name: "settings" }
+  | { name: "pair" }
   | { name: "share" }
   | { name: "friends" }
   | { name: "widgets" }
@@ -52,6 +53,7 @@ export function viewFromHref(href: string): View {
   if (href.startsWith("ask:")) return { name: "ask", id: Number(href.slice(4)) || 0 };
   if (href.startsWith("ping:")) return { name: "ping", id: Number(href.slice(5)) || 0 };
   if (href === "friends") return { name: "friends" };
+  if (href === "pair") return { name: "pair" };
   if (href === "share") return { name: "share" };
   return { name: "notes" };
 }
@@ -60,6 +62,7 @@ const TITLES: Partial<Record<View["name"], string>> = {
   memories: "Memories",
   chat: "Chat",
   settings: "Settings",
+  pair: "Your person",
   share: "Share a moment",
   friends: "Friends",
   widgets: "Widgets",

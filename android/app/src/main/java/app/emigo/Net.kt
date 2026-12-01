@@ -267,6 +267,29 @@ class Api(private val session: Session) {
 
     suspend fun pulses(since: Int) = call("GET", "/api/v1/pulses?since=$since")
 
+    // ── the two-person connection ─────────────────────────────────────────────
+
+    suspend fun pair() = call("GET", "/api/v1/pair")
+
+    suspend fun pairInvite() = call("POST", "/api/v1/pair/invite", JSONObject())
+
+    suspend fun requestPair(code: String) =
+        call("POST", "/api/v1/pair/requests", JSONObject().put("code", code))
+
+    suspend fun answerPair(id: Int, accept: Boolean) =
+        call("POST", "/api/v1/pair/$id/${if (accept) "accept" else "decline"}", JSONObject())
+
+    suspend fun cancelPair(id: Int) = call("POST", "/api/v1/pair/$id/cancel", JSONObject())
+
+    suspend fun savePair(nickname: String, relationshipName: String) =
+        call(
+            "PATCH",
+            "/api/v1/pair",
+            JSONObject().put("nickname", nickname).put("relationshipName", relationshipName),
+        )
+
+    suspend fun disconnectPair() = call("DELETE", "/api/v1/pair")
+
     suspend fun updateProfile(name: String, username: String, bio: String) =
         call(
             "PATCH",

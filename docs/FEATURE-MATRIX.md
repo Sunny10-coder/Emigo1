@@ -23,12 +23,12 @@ produced by `gradle :app:assembleDebug`.
 | --- | --- | --- |
 | Web app (React + TanStack Start) | Locally tested | Builds; renders desktop + mobile with a clean console |
 | Production web build | Locally tested | `npm run build` incl. migration check |
-| PostgreSQL schema + migrations | Locally tested | 4 migrations, applied on boot against PGlite |
+| PostgreSQL schema + migrations | Locally tested | 5 migrations, applied on boot against PGlite |
 | PGlite development database | Locally tested | Default when `DATABASE_URL` is unset |
 | Native Android app (Compose) | Compiled | APK builds; never launched |
 | Android → shared backend | Compiled | OkHttp client, bearer session, `/api/v1/sync` |
 | Keystore-backed session storage | Compiled | `EncryptedSharedPreferences` with fallback |
-| Versioned REST API | Locally tested | 36/36 end-to-end checks |
+| Versioned REST API | Locally tested | 63/63 end-to-end checks |
 | OpenAPI document | Locally tested | Served at `/api/v1/openapi.json` |
 | Media store abstraction (local) | Locally tested | Bytes on disk, metadata in Postgres |
 | Media store (S3) | Not built | Interface + clear config error only |
@@ -80,12 +80,21 @@ produced by `gradle :app:assembleDebug`.
 | Mood visible to friends only | Locally tested | Stranger → 403 |
 | Mood UI (Android) | Compiled | `Screen.Mood`: 12 moods, optional note, 1h/8h/1d expiry, clear, friends' current moods |
 | Mood shortcut on Home | Compiled | Mood strip in the header opens the mood screen |
+| Partner presence on Home | Compiled | Partner card: name they chose, days together, shared mood |
 | Pulses (hug, tap, heartbeat, …) | Locally tested (API) | 10 kinds, 60/hour per pair |
 | Pulse UI (Android) | Compiled | `Screen.Pulses`: friend picker, 10 kinds, note, received list |
 | Pulse haptics on Android | Not built | |
 | Love notes / scheduled letters | Not built | Tables exist, no scheduler |
 | Countdowns | Not built | Table exists |
-| Partner ("Together") link | Not built | Table exists; endpoints not written |
+| Pairing code (single use, 7 days) | Locally tested | Server-generated, hashed in transit only |
+| Mutual partner acceptance | Locally tested | Redeeming a code creates a *pending* request; only the recipient can accept |
+| One partner per account | Locally tested | `pair_members.user_id` primary key enforces it in the database |
+| Third participant rejected | Locally tested | Third account gets 409/404; pairing never forms |
+| Concurrent pairing safety | Locally tested (API) | Atomic `pair_members` insert; the losing accept rolls back and gets 409 |
+| Partner nicknames / relationship name | Locally tested | Per-side nickname, shared name, custom start date |
+| Voluntary disconnection | Locally tested | Frees both accounts, clears shared details, revokes media (403) |
+| Pairing UI (Android) | Compiled | `Screen.Pair`: invite, code entry, accept/decline, rename, disconnect |
+| Pairing UI (web) | Locally tested (SSR) | `/pair` view via Settings → Connection and the home card |
 | Shared drawing / games | Not built | Web P2P helper library exists, unused here |
 
 ## Android specifics
@@ -127,7 +136,9 @@ produced by `gradle :app:assembleDebug`.
 | B's native widget shows the photo | ⛔ compiled only — no device |
 | Both exchange messages | ✅ API |
 | Both exchange voice messages | ⛔ not built |
-| Mutually accepted partner connection | ⛔ not built |
+| Mutually accepted partner connection | ✅ local test (API) |
+| Third participant cannot join a pairing | ✅ local test |
+| Disconnection revokes shared media | ✅ local test |
 | Shared countdown displayed | ⛔ not built |
 | Mood synchronises between clients | ✅ API; Android screen compiled, not executed |
 | Virtual interaction reaches recipient | ✅ API; Android pulse screen compiled, not executed |
@@ -148,13 +159,15 @@ produced by `gradle :app:assembleDebug`.
 
 ## What to do next, in order
 
-1. Run the APK on an emulator/device; fix whatever only appears at runtime.
+1. Run the APK on an emulator/device; fix whatever only appears at runtime. The
+   pairing screen and the home partner card are compiled but never executed, so
+   they have not been visually reviewed.
 2. Replace the JSON cache with Room + WorkManager so background sync survives
    process death.
 3. Run the mood and pulse screens on a device against the shared backend — they
    are compiled but never executed, so runtime layout and network behaviour are
    unverified.
-4. Add partner links, countdowns and the scheduled-letter worker.
+4. Add countdowns and the scheduled-letter worker.
 5. Wire FCM (needs a Firebase project) for widget refresh without polling.
 6. Add TURN credentials before shipping WebRTC calls.
 7. Mail adapter for verification and password reset.

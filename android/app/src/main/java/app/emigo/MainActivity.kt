@@ -26,6 +26,7 @@ sealed interface Screen {
     data object Ping : Screen
     data object Mood : Screen
     data object Pulses : Screen
+    data object Pair : Screen
     data class Poll(val id: String? = null) : Screen
     data class Together(val id: String? = null) : Screen
     data class Moment(val id: String) : Screen
@@ -127,6 +128,7 @@ class AppVm(app: android.app.Application) : AndroidViewModel(app) {
             href == "widgets" -> go(Screen.Widgets)
             href == "mood" -> go(Screen.Mood)
             href == "pulses" -> go(Screen.Pulses)
+            href == "pair" -> go(Screen.Pair)
             href == "home" -> root(Tab.Home)
             else -> go(Screen.Notes)
         }

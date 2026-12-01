@@ -224,6 +224,7 @@ private fun Shell(vm: AppVm, model: Model) {
                     Screen.Ping -> PingPage(vm, model)
                     Screen.Mood -> MoodPage(vm, model)
                     Screen.Pulses -> PulsesPage(vm, model)
+                    Screen.Pair -> PairPage(vm, model)
                     is Screen.Poll -> PollPage(vm, model, screen.id)
                     is Screen.Together -> TogetherPage(vm, model, screen.id)
                     is Screen.Moment -> MomentPage(vm, model, screen.id)
@@ -274,6 +275,7 @@ private fun titleFor(screen: Screen, tab: Tab): String? = when (screen) {
     Screen.Ping -> "Ping"
     Screen.Mood -> "Mood"
     Screen.Pulses -> "Pulses"
+    Screen.Pair -> "Your person"
     is Screen.Poll -> "This or That"
     is Screen.Together -> "Together"
     is Screen.Moment -> "Photo"
@@ -465,6 +467,7 @@ private fun HomePage(vm: AppVm, model: Model) {
                     Text("Add friends to start sharing moments", color = Color.White, fontFamily = Outfit, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp)
                 }
             }
+            PairCard(model.pair) { vm.go(Screen.Pair) }
             Spacer(Modifier.height(16.dp))
             CreamButton("Find friends") { vm.go(Screen.Friends) }
             Text(
@@ -477,6 +480,7 @@ private fun HomePage(vm: AppVm, model: Model) {
         return
     }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        PairCard(model.pair) { vm.go(Screen.Pair) }
         feed.forEach { moment ->
             val friend = model.friend(moment.authorId)
             Column(Modifier.clickable { vm.go(Screen.Moment(moment.id)) }) {
@@ -627,6 +631,8 @@ private fun SettingsPage(vm: AppVm, model: Model) {
         SettingRow("Edit profile") { vm.go(Screen.Edit) }
         SectionLabel("Membership")
         SettingRow("Emigo Gold", "Free") { vm.go(Screen.Gold) }
+        SectionLabel("Connection")
+        SettingRow("Your person", pairLine(model.pair)) { vm.go(Screen.Pair) }
         SectionLabel("Stay close")
         SettingRow("Your mood", moodLabel(model.mood)) { vm.go(Screen.Mood) }
         SettingRow("Pulses", if (model.pulses.isEmpty()) "Send a hug" else "${model.pulses.size} received") { vm.go(Screen.Pulses) }
@@ -1640,6 +1646,276 @@ private fun Avatar(path: String?, name: String) {
         val bitmap = remember(path) { if (path != null && File(path).exists()) BitmapFactory.decodeFile(path)?.asImageBitmap() else null }
         if (bitmap != null) Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Text(name.take(1).uppercase(), color = palette.fg, fontFamily = Outfit, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** One line for Settings: who the pairing is with, or what is waiting. */
+private fun pairLine(pair: Pairing): String = when {
+    pair.active -> pair.partner?.let { "${it.nickname.ifBlank { it.name }} · ${pair.days} days" } ?: "Connected"
+    pair.direction == "incoming" -> "A request is waiting"
+    pair.direction == "outgoing" -> "Waiting for an answer"
+    else -> "Pair with one person"
+}
+
+/** The partner presence card at the top of Home. */
+@Composable
+private fun PairCard(pair: Pairing, click: () -> Unit) {
+    val palette = LocalPalette.current
+    val partner = pair.partner
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(26.dp))
+            .background(palette.card)
+            .clickable(onClick = click)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (partner != null) {
+            Avatar(null, partner.name)
+        } else {
+            Text("\uD83D\uDC9E", fontSize = 22.sp, modifier = Modifier.padding(horizontal = 10.dp))
+        }
+        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+            Text(
+                partner?.let { it.nickname.ifBlank { it.name } } ?: "Emigo is for two",
+                color = palette.fg,
+                fontFamily = Outfit,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 17.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                when {
+                    pair.active -> listOfNotNull(
+                        pair.relationship.ifBlank { null },
+                        "${pair.days} ${if (pair.days == 1) "day" else "days"} together",
+                        partner?.mood?.let { moodLabel(it) },
+                    ).joinToString(" · ")
+                    pair.direction == "incoming" -> "${partner?.name ?: "Someone"} wants to be your person"
+                    pair.direction == "outgoing" -> "Waiting for ${partner?.name ?: "them"}"
+                    else -> "Pair with your person — both of you have to agree"
+                },
+                color = palette.muted,
+                fontFamily = Outfit,
+                fontSize = 13.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * The two-person connection, backed entirely by /api/v1/pair: a single-use
+ * invite code, mutual acceptance, nicknames, relationship name, and voluntary
+ * disconnection that explains what happens to shared data.
+ */
+@Composable
+private fun PairPage(vm: AppVm, model: Model) {
+    val palette = LocalPalette.current
+    val context = LocalContext.current
+    val pair = model.pair
+    val partner = pair.partner
+    var entered by remember { mutableStateOf("") }
+    var nickname by remember(pair.linkId) { mutableStateOf(partner?.nickname.orEmpty()) }
+    var relationship by remember(pair.linkId) { mutableStateOf(pair.relationship) }
+    var confirmEnd by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { vm.store.refreshPair() }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        when {
+            pair.active && partner != null -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(null, partner.name)
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text(
+                            pair.relationship.ifBlank { "Your person" },
+                            color = palette.muted,
+                            fontFamily = Outfit,
+                            fontSize = 12.sp,
+                        )
+                        Text(
+                            partner.nickname.ifBlank { partner.name },
+                            color = palette.fg,
+                            fontFamily = Outfit,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 24.sp,
+                        )
+                        if (partner.nicknameForMe.isNotBlank()) {
+                            Text(
+                                "They call you ${partner.nicknameForMe}",
+                                color = palette.muted,
+                                fontFamily = Outfit,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(palette.card).padding(14.dp),
+                    ) {
+                        Text("Days together", color = palette.muted, fontFamily = Outfit, fontSize = 12.sp)
+                        Text("${pair.days}", color = palette.fg, fontFamily = Outfit, fontWeight = FontWeight.ExtraBold, fontSize = 26.sp)
+                    }
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(palette.card).padding(14.dp),
+                    ) {
+                        Text("Right now", color = palette.muted, fontFamily = Outfit, fontSize = 12.sp)
+                        Text(
+                            partner.mood?.let { moodLabel(it) } ?: "No mood shared",
+                            color = palette.fg,
+                            fontFamily = Outfit,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (partner.moodNote.isNotBlank()) {
+                            Text(
+                                partner.moodNote,
+                                color = palette.muted,
+                                fontFamily = Outfit,
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (pair.since.isNotBlank()) {
+                    Text("Together since ${pair.since}", color = palette.muted, fontFamily = Outfit, fontSize = 13.sp)
+                }
+                SectionLabel("Just for the two of you")
+                Field(nickname, { nickname = it.take(40) }, "Your name for them")
+                Field(relationship, { relationship = it.take(60) }, "What you call this")
+                CreamButton("Save") { vm.store.savePair(nickname, relationship) }
+                SectionLabel("Disconnect")
+                Text(pair.policy, color = palette.muted, fontFamily = Outfit, fontSize = 13.sp)
+                Choice("Disconnect from ${partner.name}", false, Modifier.fillMaxWidth()) { confirmEnd = true }
+            }
+
+            pair.direction == "incoming" && partner != null -> {
+                Text(
+                    "${partner.name} wants to be your person",
+                    color = palette.fg,
+                    fontFamily = Outfit,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 24.sp,
+                )
+                Text(
+                    "Accepting opens a private space only the two of you can see.",
+                    color = palette.muted,
+                    fontFamily = Outfit,
+                )
+                CreamButton("Accept") { vm.store.answerPair(pair.linkId, true) }
+                Choice("Not now", false, Modifier.fillMaxWidth()) { vm.store.answerPair(pair.linkId, false) }
+            }
+
+            pair.direction == "outgoing" && partner != null -> {
+                Text(
+                    "Waiting for ${partner.name}",
+                    color = palette.fg,
+                    fontFamily = Outfit,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 24.sp,
+                )
+                Text(
+                    "They have your request. Nothing is shared until they accept it.",
+                    color = palette.muted,
+                    fontFamily = Outfit,
+                )
+                Choice("Cancel request", false, Modifier.fillMaxWidth()) { vm.store.cancelPair(pair.linkId) }
+            }
+
+            else -> {
+                Text(
+                    "One person, one private world",
+                    color = palette.fg,
+                    fontFamily = Outfit,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 26.sp,
+                )
+                Text(
+                    "Emigo is built for two. Pair with a single-use code — either of you can create it, and both of you have to agree before anything is shared.",
+                    color = palette.muted,
+                    fontFamily = Outfit,
+                    fontSize = 14.sp,
+                )
+                if (pair.inviteCode.isNotBlank()) {
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(palette.card).padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text("Your code", color = palette.muted, fontFamily = Outfit, fontSize = 12.sp)
+                        Text(
+                            pair.inviteCode,
+                            color = palette.fg,
+                            fontFamily = Outfit,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 30.sp,
+                            letterSpacing = 4.sp,
+                        )
+                        val days = ((pair.inviteUntil - System.currentTimeMillis()) / 86_400_000L).coerceAtLeast(0L)
+                        Text(
+                            "Single use · ${if (days <= 0L) "expires today" else "${days + 1} days left"}",
+                            color = palette.muted,
+                            fontFamily = Outfit,
+                            fontSize = 12.sp,
+                        )
+                        Choice("Copy code", false, Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Emigo pairing code", pair.inviteCode))
+                            vm.say("Code copied.")
+                        }
+                    }
+                }
+                CreamButton(if (pair.inviteCode.isBlank()) "Create a pairing code" else "Make a new code") {
+                    vm.store.createPairInvite()
+                }
+                SectionLabel("Have their code?")
+                Field(entered, { entered = it.uppercase().take(16) }, "Pairing code")
+                CreamButton("Send request") { vm.store.requestPair(entered) }
+                Text(
+                    "Sending a request does not connect you. They see it and accept or decline it themselves.",
+                    color = palette.muted,
+                    fontFamily = Outfit,
+                    fontSize = 12.sp,
+                )
+            }
+        }
+    }
+
+    if (confirmEnd) {
+        AlertDialog(
+            onDismissRequest = { confirmEnd = false },
+            title = { Text("Disconnect?", fontFamily = Outfit) },
+            text = { Text(pair.policy, fontFamily = Outfit) },
+            confirmButton = {
+                Text(
+                    "Disconnect",
+                    color = Color(0xFFFF5C5C),
+                    fontFamily = Outfit,
+                    modifier = Modifier.clickable {
+                        confirmEnd = false
+                        vm.store.disconnectPair()
+                    }.padding(8.dp),
+                )
+            },
+            dismissButton = {
+                Text(
+                    "Keep it",
+                    color = palette.fg,
+                    fontFamily = Outfit,
+                    modifier = Modifier.clickable { confirmEnd = false }.padding(8.dp),
+                )
+            },
+        )
     }
 }
 
