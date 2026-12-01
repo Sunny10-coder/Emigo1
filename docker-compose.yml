@@ -1,0 +1,49 @@
+# Local development infrastructure. Nothing here is production hosting.
+#
+#   docker compose up -d postgres        # persistent Postgres for the backend
+#   docker compose --profile media up -d # + MinIO for the S3 media driver
+#
+# Then point the app at it:
+#   export DATABASE_URL=postgres://emigo:emigo@localhost:5432/emigo
+#   export BETTER_AUTH_SECRET=$(openssl rand -hex 32)
+#   npm run build && npm run dev
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: emigo-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: emigo
+      POSTGRES_PASSWORD: emigo
+      POSTGRES_DB: emigo
+    ports:
+      - "5432:5432"
+    volumes:
+      - emigo-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U emigo -d emigo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Optional: S3-compatible object storage for media. The backend's S3 driver is
+  # not implemented yet (it fails loudly by design), so this is here to describe
+  # the intended shape, not to be used today.
+  minio:
+    image: minio/minio:latest
+    container_name: emigo-minio
+    profiles: ["media"]
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: emigo
+      MINIO_ROOT_PASSWORD: emigo-dev-only
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - emigo-minio:/data
+
+volumes:
+  emigo-pgdata:
+  emigo-minio:

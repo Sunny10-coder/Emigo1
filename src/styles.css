@@ -1,0 +1,192 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Outfit", "Avenir Next", "Segoe UI", sans-serif;
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --color-bg: #000000;
+  --color-fg: #ffffff;
+  --color-heading: #ffffff;
+  --color-muted: #929292;
+  --color-card: #353535;
+  --color-nav: #151515;
+  --color-line: #2c2c2c;
+  --color-sun: #ffdf00;
+  --color-cream: #fcfaf5;
+  --color-cream-fg: #161616;
+  --color-peach: #f3c3a4;
+  --color-lilac: #d4c2f3;
+  --color-mint: #b7e3c6;
+  --color-sky: #b9d6f6;
+  --color-blush: #f3b7c6;
+  --color-danger: #ff5c5c;
+  --color-ink: #141414;
+  --color-on-photo: #ffffff;
+  --radius-card: 2rem;
+  --radius-tile: 1.75rem;
+  /* Twofold: shared-dashboard tokens, used by the light ("together") theme. */
+  --color-accent: #2f6b5e;
+  --color-accent-soft: #e3eee7;
+  --color-accent-ink: #12352c;
+  --color-accent-wash: #eef3ee;
+  --color-warn: #9a5b12;
+}
+
+/* Two people, one warm sheet of paper. */
+html.theme-light {
+  --color-bg: #f7f7f2;
+  --color-fg: #1c2522;
+  --color-heading: #12352c;
+  --color-muted: #566259;
+  --color-card: #ffffff;
+  --color-nav: #fbfaf5;
+  --color-line: #e2e3d8;
+  --color-sun: #2f6b5e;
+  --color-cream: #2f6b5e;
+  --color-cream-fg: #f7f7f2;
+  --color-ink: #0f1a16;
+  --color-danger: #a4342f;
+  --radius-card: 1.25rem;
+  --radius-tile: 0.75rem;
+  --shadow-card: 0 1px 2px rgb(28 37 34 / 5%), 0 10px 30px -22px rgb(18 53 44 / 30%);
+  --shadow-lift: 0 18px 40px -24px rgb(18 53 44 / 35%);
+  background: #f7f7f2;
+}
+
+@layer base {
+  html {
+    background: #000000;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    font-family: var(--font-sans);
+    background: transparent;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-sun);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  html.theme-light :focus-visible {
+    outline-color: var(--color-accent);
+  }
+}
+
+html.theme-light body {
+  background: var(--color-bg);
+}
+
+/* Card surface shared by every dashboard panel. */
+.sheet {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  box-shadow: var(--shadow-card, none);
+}
+
+.eyebrow {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.numeral {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+/* The signature moment: a slow, calm ring around the partner. */
+.pulse-ring {
+  position: relative;
+}
+.pulse-ring::before,
+.pulse-ring::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+  border: 1px solid var(--color-accent);
+  opacity: 0;
+  animation: pulse-breathe 6s ease-out infinite;
+}
+.pulse-ring::after {
+  animation-delay: 3s;
+}
+.pulse-ring[data-still="true"]::before,
+.pulse-ring[data-still="true"]::after {
+  animation: none;
+  opacity: 0.18;
+}
+
+@keyframes pulse-breathe {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.45;
+  }
+  70% {
+    transform: scale(1.16);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.16);
+    opacity: 0;
+  }
+}
+
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--color-accent-wash);
+  border-radius: 8px;
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 55%), transparent);
+  animation: skeleton-sweep 1.6s ease-in-out infinite;
+}
+@keyframes skeleton-sweep {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.rise {
+  animation: rise 320ms ease-out both;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.frame-tall {
+  aspect-ratio: 4 / 5;
+}
+.frame-card {
+  aspect-ratio: 3 / 4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
