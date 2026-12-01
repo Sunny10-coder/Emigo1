@@ -907,6 +907,13 @@ export async function handleV1(request: Request): Promise<Response> {
     }
     if (method === "OPTIONS") return new Response(null, { status: 204 });
 
+    // Browser requests can carry a session cookie even across sibling origins.
+    // Native clients send this server's origin or omit the header.
+    const origin = request.headers.get("origin");
+    if (method !== "GET" && method !== "HEAD" && origin && origin !== url.origin) {
+      throw new HttpError(403, "forbidden", "Send this request from the Emigo server.");
+    }
+
     const userId = await resolveUser(request);
     rateLimit(`${userId}:${segments[0] ?? "root"}`);
     const sql = await getSql();

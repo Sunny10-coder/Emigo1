@@ -97,6 +97,12 @@ async function main() {
     headers: { origin: "https://emigo.invalid" },
   });
   check("credential request from another origin rejected", wrongOrigin.status === 403);
+  const crossOriginWrite = await call("/api/v1/moods", {
+    method: "POST",
+    headers: { origin: "https://emigo.invalid", cookie: alice.cookie ?? "" },
+    body: { mood: "happy" },
+  });
+  check("signed-in browser cannot write from another origin", crossOriginWrite.status === 403);
   check("profile auto-created with invite code", Boolean(meA.data.user.inviteCode));
 
   // ── 2. friend request / accept ────────────────────────────────────────────
