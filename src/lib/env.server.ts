@@ -10,5 +10,5 @@ export function env(key: string): string | undefined {
  * key off this predicate.
  */
 export function isWorkspacePreview(): boolean {
-  return !env("GROK_PROJECT_ID");
+  return !env("GROK_PROJECT_ID") && !env("APP_ENV");
 }

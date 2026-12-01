@@ -388,8 +388,8 @@ export async function acceptPair(
         {
           text: `update partner_links
             set status = 'active', accepted_at = now(), started_on = current_date
-            where id = $1 and status = 'pending'`,
-          params: [linkId],
+            where id = $1 and partner_id = $2`,
+          params: [linkId, me],
         },
         {
           text: `insert into pair_members (user_id, link_id)
@@ -527,7 +527,12 @@ export async function declinePair(sql: Sql, me: string, linkId: number): Promise
   if (rows[0].status !== "pending") {
     throw new PairError(409, "already_handled", "That request was already handled.");
   }
-  await sql`update partner_links set status = 'declined' where id = ${linkId}`;
+  const changed = await sql`
+    update partner_links set status = 'declined'
+    where id = ${linkId} and partner_id = ${me} and status = 'pending'
+    returning id
+  `;
+  if (!changed.length) throw new PairError(409, "already_handled", "That request was already handled.");
   return { ok: true };
 }
 
@@ -540,7 +545,12 @@ export async function cancelPair(sql: Sql, me: string, linkId: number): Promise<
   if (rows[0].status !== "pending") {
     throw new PairError(409, "already_handled", "That request was already handled.");
   }
-  await sql`update partner_links set status = 'cancelled' where id = ${linkId}`;
+  const changed = await sql`
+    update partner_links set status = 'cancelled'
+    where id = ${linkId} and requester_id = ${me} and status = 'pending'
+    returning id
+  `;
+  if (!changed.length) throw new PairError(409, "already_handled", "That request was already handled.");
   return { ok: true };
 }
 
@@ -554,42 +564,57 @@ export async function endPair(
   me: string,
   reason = "voluntary",
 ): Promise<{ ok: true; policy: string }> {
-  const rows = await sql<{ id: number; other: string }>`
-    select l.id,
-      case when l.requester_id = ${me} then l.partner_id else l.requester_id end as other
-    from partner_links l
-    join pair_members pm on pm.link_id = l.id and pm.user_id = ${me}
-    where l.status = 'active'
-    limit 1
-  `;
-  const link = rows[0];
-  if (!link) throw new PairError(404, "not_found", "You are not connected to anyone.");
-
-  await sql`
-    update partner_links
-    set status = 'ended', ended_at = now(), ended_by = ${me},
-        end_reason = ${text(reason, 40)}, relationship_name = ''
-    where id = ${link.id}
-  `;
-  await sql`delete from pair_members where link_id = ${link.id}`;
-  await sql`
-    delete from friendships
-    where (user_id = ${me} and friend_id = ${link.other})
-       or (user_id = ${link.other} and friend_id = ${me})
-  `;
-  await sql`
-    delete from pair_invites
-    where user_id in (${me}, ${link.other}) and used_at is null
-  `;
-  await notify(
-    sql,
-    link.other,
-    "pair",
-    "Your connection ended",
-    `${await displayName(sql, me)} disconnected. Your own photos and messages are still yours.`,
-    "pair",
-  );
-  return { ok: true, policy: POLICY };
+  return withTransaction(sql, async (tx) => {
+    const rows = await tx<{ id: number; other: string }>`
+      select l.id,
+        case when l.requester_id = ${me} then l.partner_id else l.requester_id end as other
+      from partner_links l
+      join pair_members pm on pm.link_id = l.id and pm.user_id = ${me}
+      where l.status = 'active'
+      limit 1
+      for update
+    `;
+    const link = rows[0];
+    if (!link) throw new PairError(404, "not_found", "You are not connected to anyone.");
+    const message = `${await displayName(tx, me)} disconnected. Your own photos and messages are still yours.`;
+    if (!tx.batch) throw new Error("Atomic pairing revocation requires database batch support.");
+    // Keep the link active until the final statement so a concurrent D1
+    // revocation that already won makes every statement in this batch a no-op.
+    const results = await tx.batch([
+      {
+        text: `delete from pair_members where link_id = $1
+          and exists (select 1 from partner_links where id = $1 and status = 'active')`,
+        params: [link.id],
+      },
+      {
+        text: `delete from friendships
+          where ((user_id = $1 and friend_id = $2) or (user_id = $2 and friend_id = $1))
+            and exists (select 1 from partner_links where id = $3 and status = 'active')`,
+        params: [me, link.other, link.id],
+      },
+      {
+        text: `delete from pair_invites where user_id in ($1, $2) and used_at is null
+          and exists (select 1 from partner_links where id = $3 and status = 'active')`,
+        params: [me, link.other, link.id],
+      },
+      {
+        text: `insert into notifications (user_id, kind, title, body, href)
+          select $1, 'pair', 'Your connection ended', $2, 'pair'
+          where exists (select 1 from partner_links where id = $3 and status = 'active')`,
+        params: [link.other, message, link.id],
+      },
+      {
+        text: `update partner_links set status = 'ended', ended_at = now(), ended_by = $1,
+            end_reason = $2, relationship_name = ''
+          where id = $3 and status = 'active' returning id`,
+        params: [me, text(reason, 40), link.id],
+      },
+    ]);
+    if (!results.at(-1)?.length) {
+      throw new PairError(404, "not_found", "You are not connected to anyone.");
+    }
+    return { ok: true, policy: POLICY };
+  });
 }
 
 /** Rename the relationship, or the pet name I use for my partner. */

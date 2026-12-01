@@ -6,6 +6,7 @@ import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { nitro } from "nitro/vite";
+import { cloudflare } from "@cloudflare/vite-plugin";
 // @ts-expect-error JS plugin alongside the TS vite config
 import { grokPwaPlugin } from "./scripts/grok-pwa-plugin.mjs";
 // @ts-expect-error JS plugin alongside the TS vite config
@@ -145,7 +146,9 @@ function authPopupPlugin(): Plugin {
 // `0.0.0.0:8080` is the live-preview contract — don't change host/port.
 // The dev server starts once `src/router.tsx` and `src/routes/` exist — see
 // AGENTS.md § "First scaffold".
-export default defineConfig(({ command, isPreview }) => ({
+export default defineConfig(({ command, isPreview, mode }) => {
+  const worker = mode === "cloudflare";
+  return {
   server: {
     host: "0.0.0.0",
     port: 8080,
@@ -157,17 +160,21 @@ export default defineConfig(({ command, isPreview }) => ({
     strictPort: true,
   },
   resolve: { tsconfigPaths: true },
+  optimizeDeps: { exclude: ["cloudflare:workers"] },
+  define: {
+    "import.meta.env.VITE_EMIGO_WORKER": JSON.stringify(worker),
+  },
   plugins: [
-    pgliteBootstrapPlugin(),
+    ...(worker ? [cloudflare({ viteEnvironment: { name: "ssr" } })] : [pgliteBootstrapPlugin()]),
     // Before tanstackStart so /auth/popup never falls through to the SPA.
-    authPopupPlugin(),
+    ...(!worker ? [authPopupPlugin()] : []),
     // Dev-only /__app-env, read by scripts/check-auth-invariant.mjs.
     appEnvPlugin(),
     // PWA head + ?install=1 tutorial page; runs before Start/Nitro.
     grokPwaPlugin(),
     tailwindcss(),
     tanstackStart(),
-    ...(command === "build" || isPreview
+    ...(!worker && (command === "build" || isPreview)
       ? [
           nitro({
             preset: "vercel",
@@ -180,4 +187,5 @@ export default defineConfig(({ command, isPreview }) => ({
       : []),
     viteReact(),
   ],
-}));
+  };
+});

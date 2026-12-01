@@ -20,9 +20,8 @@
  *     and identities persist in the embedded PGLite DB (same DB as app data);
  *     the process restart wipes both. Live-preview iframe clients use a bearer
  *     token (partitioned cookies) — see `client.ts`.
- *   - Off (`VITE_AUTH_ENABLED=false`, the shipped default): no providers;
- *     `requireUserId` resolves a dev user with no database configured, and
- *     throws fail-closed once `DATABASE_URL` is set (see `verify.server.ts`).
+ *   - Workers: email/password sessions in D1. Requires an explicit origin and
+ *     signing secret, with no workspace gate integration.
  *
  * NEVER import this from client code — it pulls in `pg` + the preview secret +
  * server-only Better Auth internals. The client uses `@/lib/auth/client`;
@@ -36,6 +35,7 @@ import { getCookie } from "@tanstack/react-start/server";
 import { randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import { dbSource, ensureDbReady, getD1BindingAsync, getPglite } from "../db";
+import { env, isWorkspacePreview } from "../env.server";
 import { d1Dialect } from "./d1-dialect";
 import { emailAndPasswordEnabled } from "./email-password";
 import { GATE_PROVIDER_ID, gateIdentitySessions } from "./gate-session.server";
@@ -65,25 +65,20 @@ function previewAuthSecret(): string {
   return globalAuthRef.__grokAuthPreviewSecret__;
 }
 
-/** Read an env var, treating empty/whitespace as unset. */
-const env = (key: string): string | undefined => {
-  const value = process.env[key]?.trim();
-  return value ? value : undefined;
-};
+const worker = import.meta.env.VITE_EMIGO_WORKER;
+const allowPreviewCredentials = !worker && import.meta.env.DEV &&
+  isWorkspacePreview() && !env("DATABASE_URL");
+const authDisabled = !worker && env("VITE_AUTH_ENABLED") === "false";
 
-// Explicit off-switch. The deployer sets `VITE_AUTH_ENABLED=true` when it
-// provisions auth; set it to "false" to force auth off everywhere (dev user).
-const authDisabled = env("VITE_AUTH_ENABLED") === "false";
-
-// Broker federation creds: the deployer injects a per-app client when deployed;
-// otherwise fall back to the shared live-preview client, which the broker accepts
-// for any `*.grok-sandbox.com` callback (see `./preview`).
+// Broker federation uses per-app credentials in deployed Grok apps.
 const grokIssuer = env("GROK_AUTH_ISSUER") ?? GROK_ISSUER_DEFAULT;
-const grokClientId = env("GROK_AUTH_CLIENT_ID") ?? PREVIEW_CLIENT_ID;
-const grokClientSecret = env("GROK_AUTH_CLIENT_SECRET") ?? PREVIEW_CLIENT_SECRET;
+const grokClientId = env("GROK_AUTH_CLIENT_ID") ??
+  (allowPreviewCredentials ? PREVIEW_CLIENT_ID : undefined);
+const grokClientSecret = env("GROK_AUTH_CLIENT_SECRET") ??
+  (allowPreviewCredentials ? PREVIEW_CLIENT_SECRET : undefined);
 
-/** True when federated sign-in is active (real auth is enforced). */
-export const authConfigured =
+/** Whether the broker provider buttons have a configured server integration. */
+const brokerConfigured =
   !authDisabled && Boolean(grokClientId && grokClientSecret);
 
 // This app's own Better Auth origin. When deployed the deployer injects the
@@ -93,6 +88,17 @@ export const authConfigured =
 // preview allowlist, which makes the OAuth `redirect_uri` the concrete preview URL
 // the broker's preview client accepts.
 const explicitBaseURL = env("BETTER_AUTH_URL");
+const secret = env("BETTER_AUTH_SECRET");
+if (worker && (!secret || secret.length < 32)) {
+  throw new Error("Set a BETTER_AUTH_SECRET of at least 32 characters for Emigo Workers.");
+}
+if (worker && (!explicitBaseURL ||
+    (!explicitBaseURL.startsWith("https://") && explicitBaseURL !== "http://127.0.0.1:8787"))) {
+  throw new Error("Set BETTER_AUTH_URL to the HTTPS origin of the Emigo Worker.");
+}
+if (!allowPreviewCredentials && !secret) {
+  throw new Error("Set BETTER_AUTH_SECRET for the deployed app.");
+}
 // Explicit `string[]` (not a readonly tuple) — Better Auth's DynamicBaseURLConfig
 // requires a mutable `allowedHosts: string[]`.
 const previewAllowedHosts: string[] = [...PREVIEW_ALLOWED_HOSTS];
@@ -117,7 +123,7 @@ const baseURL = explicitBaseURL ?? {
 // Origins Better Auth accepts on credentialed POSTs (sign-up/sign-in, etc.).
 // Missing entries here surface as FORBIDDEN "Invalid origin".
 const trustedOrigins: string[] = explicitBaseURL
-  ? [explicitBaseURL, ...LOCAL_DEV_ORIGINS]
+  ? (worker ? [explicitBaseURL] : [explicitBaseURL, ...LOCAL_DEV_ORIGINS])
   : [
       // Host wildcards (matched against Origin's host)
       ...previewAllowedHosts,
@@ -142,7 +148,9 @@ const grokUserInfoUrl = `${issuerBase}/api/auth/oauth2/userinfo`;
 // SAME DB as app data, including email/password users. Both use the Better Auth
 // schema from `migrations/auth/0001_auth.sql`, copied into `migrations/` when
 // the app turns sign-in on.
-const database = databaseUrl
+const database = worker
+  ? { dialect: d1Dialect(getD1BindingAsync), type: "sqlite" as const }
+  : databaseUrl
   ? new Pool({ connectionString: databaseUrl })
   : dbSource === "d1"
     ? { dialect: d1Dialect(() => getD1BindingAsync()), type: "sqlite" as const }
@@ -153,7 +161,7 @@ export const SESSION_TOKEN_COOKIE = "__Host-grok-auth.session_token";
 
 // Built separately so the `betterAuth({...})` call stays easy to edit without
 // breaking brackets (models often trip on the conditional plugin spread).
-const grokOAuthPlugin = authConfigured
+const grokOAuthPlugin = brokerConfigured
   ? genericOAuth({
       config: GROK_PROVIDERS.map(({ providerId, idp }) => ({
         providerId,
@@ -179,7 +187,7 @@ export const auth = betterAuth({
   baseURL,
   // Deployed apps inject BETTER_AUTH_SECRET. Preview: process-stable secret on
   // globalThis so HMR doesn't invalidate PGLite-backed sessions (see above).
-  secret: env("BETTER_AUTH_SECRET") ?? previewAuthSecret(),
+  secret: secret ?? previewAuthSecret(),
   database,
 
   // CSRF / origin check for credentialed auth POSTs (email sign-up/sign-in, …).
@@ -196,7 +204,7 @@ export const auth = betterAuth({
   account: {
     encryptOAuthTokens: true,
     accountLinking: {
-      enabled: true,
+      enabled: !worker,
       trustedProviders: [
         ...GROK_PROVIDERS.map((p) => p.providerId),
         GATE_PROVIDER_ID,
@@ -211,7 +219,7 @@ export const auth = betterAuth({
   // (incl. the client's `/get-session`) skip the DB — this shrinks the "loading"
   // window and reduces auth flicker. See the `auth` skill for the full
   // flicker-prevention guidance (gate on `isPending`; SSR the session).
-  session: { cookieCache: { enabled: true, maxAge: 300 } },
+  session: { cookieCache: { enabled: !worker, maxAge: 300 } },
 
   // Local email/password — toggled only via `./email-password` (not a plugin).
   ...(emailAndPasswordEnabled ? { emailAndPassword: { enabled: true } } : {}),
@@ -235,7 +243,7 @@ export const auth = betterAuth({
   },
 
   plugins: [
-    gateIdentitySessions(),
+    ...(!worker ? [gateIdentitySessions()] : []),
 
     // One genericOAuth provider per upstream (when auth is on), all federating
     // to the broker with the SAME client and differing only by the `idp` hint.

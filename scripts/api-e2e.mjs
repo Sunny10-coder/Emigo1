@@ -12,7 +12,8 @@
  * it can be re-run without cleaning the database.
  */
 const BASE = (process.argv[2] || "http://127.0.0.1:8080").replace(/\/$/, "");
-const RUN = Math.random().toString(36).slice(2, 8);
+const RUN = crypto.randomUUID().slice(0, 12);
+const PASSWORD = `Emigo-${crypto.randomUUID()}`;
 
 let failures = 0;
 let checks = 0;
@@ -25,6 +26,11 @@ function check(name, condition, detail = "") {
     failures += 1;
     console.error(`  FAIL ${name}${detail ? ` — ${detail}` : ""}`);
   }
+}
+
+function exactlyOnce(results, success, rejected) {
+  return results.filter(({ status }) => status === success).length === 1 &&
+    results.filter(({ status }) => status === rejected).length === 1;
 }
 
 async function call(path, { token, method = "GET", body, headers = {} } = {}) {
@@ -47,19 +53,21 @@ async function call(path, { token, method = "GET", body, headers = {} } = {}) {
   } catch {
     data = text;
   }
-  return { status: res.status, data };
+  return { status: res.status, data, headers: res.headers };
 }
 
 async function signUp(label) {
   const email = `${label}-${RUN}@emigo.test`;
   const res = await call("/api/auth/sign-up/email", {
     method: "POST",
-    body: { email, password: "EmigoTest123!", name: label },
+    body: { email, password: PASSWORD, name: label },
   });
   if (!res.data?.token) {
     throw new Error(`sign-up failed for ${label}: ${JSON.stringify(res)}`);
   }
-  return { email, token: res.data.token, id: res.data.user.id };
+  const cookie = res.headers.getSetCookie()
+    .find((value) => value.startsWith("__Host-grok-auth.session_token="))?.split(";")[0];
+  return { email, token: res.data.token, id: res.data.user.id, cookie };
 }
 
 // A 1x1 JPEG — enough to exercise the media pipeline without a real photo.
@@ -81,6 +89,14 @@ async function main() {
 
   const meA = await call("/api/v1/me", { token: alice.token });
   check("bearer token authenticates", meA.status === 200 && meA.data.user.id === alice.id);
+  const webSession = await call("/api/v1/me", { headers: { cookie: alice.cookie ?? "" } });
+  check("web session cookie authenticates", webSession.status === 200 && webSession.data?.user?.id === alice.id);
+  const wrongOrigin = await call("/api/auth/sign-in/email", {
+    method: "POST",
+    body: { email: alice.email, password: PASSWORD },
+    headers: { origin: "https://emigo.invalid" },
+  });
+  check("credential request from another origin rejected", wrongOrigin.status === 403);
   check("profile auto-created with invite code", Boolean(meA.data.user.inviteCode));
 
   // ── 2. friend request / accept ────────────────────────────────────────────
@@ -346,11 +362,11 @@ async function main() {
   });
   check("third party cannot accept", thirdPartyAccept.status === 404, `got ${thirdPartyAccept.status}`);
 
-  const pairAccepted = await call(`/api/v1/pair/${linkId}/accept`, {
-    token: carol.token,
-    method: "POST",
-  });
-  check("paired after mutual acceptance", pairAccepted.status === 200, JSON.stringify(pairAccepted.data));
+  const concurrentAccepts = await Promise.all(Array.from({ length: 2 }, () =>
+    call(`/api/v1/pair/${linkId}/accept`, { token: carol.token, method: "POST" }),
+  ));
+  check("one concurrent accept succeeds", exactlyOnce(concurrentAccepts, 200, 409),
+    JSON.stringify(concurrentAccepts.map((result) => result.status)));
 
   const carolPair = await call("/api/v1/pair", { token: carol.token });
   check(
@@ -589,7 +605,12 @@ async function main() {
   });
   check("partner can see a shared moment", daveSeesMedia.status === 200);
 
-  const ended = await call("/api/v1/pair", { token: dave.token, method: "DELETE" });
+  const concurrentEnds = await Promise.all([carol, dave].map(({ token }) =>
+    call("/api/v1/pair", { token, method: "DELETE" }),
+  ));
+  const ended = concurrentEnds.find((result) => result.status === 200) ?? concurrentEnds[0];
+  check("one concurrent revocation succeeds", exactlyOnce(concurrentEnds, 200, 404),
+    JSON.stringify(concurrentEnds.map((result) => result.status)));
   check("disconnect succeeds", ended.status === 200 && Boolean(ended.data.policy), JSON.stringify(ended.data));
 
   const afterEnd = await call("/api/v1/pair", { token: dave.token });

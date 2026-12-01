@@ -7,6 +7,7 @@ import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -16,8 +17,16 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** Where the dev server lives. 10.0.2.2 is the host machine from the emulator. */
-const val DEFAULT_BASE_URL = "http://10.0.2.2:8080"
+const val DEFAULT_BASE_URL = "https://emigo-staging.sabithsalim22.workers.dev"
+
+fun serverOrigin(value: String): String? {
+    val url = value.trim().toHttpUrlOrNull() ?: return null
+    val localDebug = BuildConfig.DEBUG && url.host in setOf("10.0.2.2", "127.0.0.1", "localhost")
+    if ((!url.isHttps && !localDebug) || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+        url.encodedPath != "/" || url.query != null || url.fragment != null
+    ) return null
+    return url.toString().trimEnd('/')
+}
 
 /**
  * Session + server address, stored in an EncryptedSharedPreferences file backed
@@ -46,19 +55,30 @@ class Session(context: Context) {
     }
 
     var token: String?
-        get() = prefs.getString(KEY_TOKEN, null)
+        get() = if (storedOrigin == null) null else prefs.getString(KEY_TOKEN, null)
         set(value) = prefs.edit().putString(KEY_TOKEN, value).apply()
 
     var userId: String?
-        get() = prefs.getString(KEY_USER, null)
+        get() = if (storedOrigin == null) null else prefs.getString(KEY_USER, null)
         set(value) = prefs.edit().putString(KEY_USER, value).apply()
 
-    /** Base server URL. Editable in the app so a physical phone can reach a LAN host. */
+    private val storedOrigin: String?
+        get() = prefs.getString(KEY_BASE, null)?.let(::serverOrigin)
+
+    /** Editable backend origin. A session belongs to the origin that issued it. */
     var baseUrl: String
-        get() = prefs.getString(KEY_BASE, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_BASE_URL
-        set(value) {
-            prefs.edit().putString(KEY_BASE, value.trim().trimEnd('/')).apply()
+        get() = storedOrigin ?: DEFAULT_BASE_URL
+        private set(value) {
+            val editor = prefs.edit().putString(KEY_BASE, value)
+            if (value != storedOrigin) editor.remove(KEY_TOKEN).remove(KEY_USER)
+            editor.apply()
         }
+
+    fun selectServer(value: String): Boolean {
+        val origin = serverOrigin(value) ?: return false
+        baseUrl = origin
+        return true
+    }
 
     val signedIn: Boolean get() = !token.isNullOrBlank()
 
@@ -98,6 +118,7 @@ class Api(private val session: Session) {
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(40, TimeUnit.SECONDS)
         .writeTimeout(40, TimeUnit.SECONDS)
+        .followRedirects(false)
         .retryOnConnectionFailure(true)
         .build()
 

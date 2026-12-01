@@ -16,7 +16,9 @@ const databaseUrl =
  * the app has a working database even with nothing configured — the live preview
  * included. Swap in Neon later by just setting `DATABASE_URL`; no code changes.
  */
-export const dbSource: DbSource = databaseUrl
+export const dbSource: DbSource = import.meta.env.VITE_EMIGO_WORKER
+  ? "d1"
+  : databaseUrl
   ? "neon"
   : typeof process !== "undefined" && process.env.DB_BACKEND === "d1"
     ? "d1"
@@ -67,7 +69,7 @@ const globalRef = globalThis as typeof globalThis & {
   __pgSqlPromise__?: Promise<Sql>;
   __pgliteInstance__?: Promise<import("@electric-sql/pglite").PGlite>;
   __pgliteMigrateChain__?: Promise<void>;
-  __d1Binding__?: unknown;
+  __d1Binding__?: import("./db/d1.ts").D1Database;
 };
 
 /**
@@ -124,29 +126,30 @@ function toSql(run: Run): Sql {
   return sql;
 }
 
-/** D1 binding from the Workers entry; stable for the isolate's lifetime. */
-export function setD1Binding(db: unknown): void {
-  globalRef.__d1Binding__ = db;
-  sqlPromise = null;
-}
-
 async function createD1SqlBackend(): Promise<Sql> {
   const { createD1Sql } = await import("./db/d1.ts");
   const binding = await getD1BindingAsync();
-  return createD1Sql(binding as never) as unknown as Sql;
+  return createD1Sql(binding);
 }
 
 /**
- * The D1 binding for this isolate. On Workers the entry calls `setD1Binding`;
- * on Node (dev server, API acceptance tests) the same SQL runs over node:sqlite
- * with `migrations/d1/*.sql` applied — never used inside a Worker.
+ * Read the real Worker binding or use the SQLite stand-in in local Node development.
  */
 export async function getD1BindingAsync(): Promise<import("./db/d1.ts").D1Database> {
+  if (import.meta.env.VITE_EMIGO_WORKER) {
+    const { env } = await import("cloudflare:workers");
+    const binding = env.DB as import("./db/d1.ts").D1Database | undefined;
+    if (!binding) throw new Error("The Worker requires a DB D1 binding.");
+    return binding;
+  }
+  if (!import.meta.env.DEV || process.env.APP_ENV || process.env.GROK_PROJECT_ID) {
+    throw new Error("The local SQLite adapter is only available in local development.");
+  }
   if (!globalRef.__d1Binding__) {
     const { createNodeD1 } = await import("./db/d1-node.ts");
     globalRef.__d1Binding__ = createNodeD1({ file: process.env.EMIGO_D1_FILE });
   }
-  return globalRef.__d1Binding__ as import("./db/d1.ts").D1Database;
+  return globalRef.__d1Binding__;
 }
 
 function createNeonSql(): Promise<Sql> {
@@ -277,7 +280,7 @@ async function createSql(): Promise<Sql> {
         "or a server route loader, never from client code.",
     );
   }
-  return dbSource === "d1"
+  return import.meta.env.VITE_EMIGO_WORKER || dbSource === "d1"
     ? createD1SqlBackend()
     : dbSource === "neon"
       ? createNeonSql()
@@ -334,7 +337,7 @@ export function ensureDbReady(): Promise<void> {
 const globalBoot = globalThis as typeof globalThis & {
   __pgBootstrapPromise__?: Promise<void>;
 };
-if (typeof window === "undefined" && dbSource === "pglite") {
+if (!import.meta.env.VITE_EMIGO_WORKER && typeof window === "undefined" && dbSource === "pglite") {
   globalBoot.__pgBootstrapPromise__ ??= ensureDbReady().catch((err) => {
     globalBoot.__pgBootstrapPromise__ = undefined;
     console.error("[db] PGLite bootstrap failed:", err);

@@ -17,7 +17,7 @@
  *                      configuration error.
  */
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 
 import {
   isSafeKey,
@@ -38,7 +38,7 @@ class LocalMediaStore implements MediaStore {
   private path(key: string): string {
     if (!isSafeKey(key)) throw new MediaConfigError("Invalid media key");
     const resolved = join(LOCAL_ROOT, key);
-    if (!resolved.startsWith(`${LOCAL_ROOT}/`)) {
+    if (!resolved.startsWith(`${LOCAL_ROOT}${sep}`)) {
       throw new MediaConfigError("Invalid media key");
     }
     return resolved;
@@ -101,7 +101,9 @@ let cached: MediaStore | null = null;
 
 export function mediaStore(): MediaStore {
   if (cached) return cached;
-  const driver = (process.env.MEDIA_DRIVER ?? "local").trim().toLowerCase();
+  const driver = import.meta.env.VITE_EMIGO_WORKER
+    ? "r2"
+    : (process.env.MEDIA_DRIVER ?? "local").trim().toLowerCase();
   cached =
     driver === "r2"
       ? (new R2MediaStore() as MediaStore)

@@ -653,10 +653,15 @@ async function uploadMedia(
   const key = `${me}/${id}`.replace(/[^A-Za-z0-9/_-]/g, "");
   const store = mediaStore();
   await store.put(`${key}.bin`, buffer);
-  await sql`
-    insert into media_objects (id, owner_id, kind, mime, byte_size, storage, storage_key)
-    values (${id}, ${me}, ${kind.kind}, ${kind.mime}, ${buffer.length}, ${store.driver}, ${`${key}.bin`})
-  `;
+  try {
+    await sql`
+      insert into media_objects (id, owner_id, kind, mime, byte_size, storage, storage_key)
+      values (${id}, ${me}, ${kind.kind}, ${kind.mime}, ${buffer.length}, ${store.driver}, ${`${key}.bin`})
+    `;
+  } catch (error) {
+    await store.remove(`${key}.bin`).catch(() => undefined);
+    throw error;
+  }
   await audit(sql, me, "media.upload", id);
   return { id, url: mediaUrl(id), mime: kind.mime, byteSize: buffer.length };
 }
@@ -711,8 +716,8 @@ async function downloadMedia(
     headers: {
       "content-type": row.mime,
       "content-length": String(bytes.length),
-      // Private: shared caches must never hold someone else's photo.
-      "cache-control": "private, max-age=300",
+      // A later request must recheck access, including after sign-out or unpairing.
+      "cache-control": "private, no-store",
       "x-content-type-options": "nosniff",
     },
   });

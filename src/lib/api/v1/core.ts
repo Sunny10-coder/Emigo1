@@ -9,7 +9,7 @@
  */
 import type { Sql } from "@/lib/db";
 import { auth } from "@/lib/auth/server";
-import { authConfigured, DEV_USER_ID } from "@/lib/auth/verify.server";
+import { localDevUser } from "@/lib/auth/verify.server";
 import { PairError } from "@/lib/emigo/pairing.server";
 import { TogetherError } from "@/lib/emigo/together.server";
 
@@ -68,17 +68,11 @@ export function errorResponse(error: unknown): Response {
 /** Resolve the caller from the request's bearer token / session cookie. */
 export async function resolveUser(request: Request): Promise<string> {
   const session = await auth.api
-    .getSession({ headers: request.headers })
+    .getSession({ headers: request.headers, query: { disableCookieCache: true } })
     .catch(() => null);
   if (session?.user?.id) return session.user.id;
 
-  if (!authConfigured) {
-    // Mirrors requireUserId(): never share one dev user against a real database.
-    if (process.env.DATABASE_URL?.trim()) {
-      throw new HttpError(401, "unauthorized", "Sign in required.");
-    }
-    return DEV_USER_ID;
-  }
+  if (localDevUser) return localDevUser;
   throw new HttpError(401, "unauthorized", "Sign in required.");
 }
 

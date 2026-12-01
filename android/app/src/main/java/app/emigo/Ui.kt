@@ -2026,6 +2026,7 @@ private fun AuthPage(vm: AppVm) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var server by remember { mutableStateOf(vm.store.session.baseUrl) }
+    var serverError by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     Column(
         Modifier
@@ -2052,12 +2053,18 @@ private fun AuthPage(vm: AppVm) {
         Spacer(Modifier.height(10.dp))
         Field(password, { password = it }, "Password (8+ characters)")
         Spacer(Modifier.height(10.dp))
-        Field(server, { server = it }, "Server address")
+        Field(server, { server = it; serverError = false }, "Server address")
+        if (serverError) {
+            Text("Enter an HTTPS server address.", color = palette.fg, fontSize = 13.sp)
+        }
         Spacer(Modifier.height(20.dp))
         CreamButton(if (busy) "Please wait…" else if (register) "Create account" else "Sign in") {
             if (busy) return@CreamButton
+            if (!vm.store.session.selectServer(server)) {
+                serverError = true
+                return@CreamButton
+            }
             busy = true
-            vm.store.session.baseUrl = server
             vm.authenticate(email, password, name, register) { busy = false }
         }
         Spacer(Modifier.height(14.dp))

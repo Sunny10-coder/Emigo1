@@ -82,11 +82,13 @@ A JDK 17 and the Android SDK (platform 35, build-tools 35) are required. Point
 
 The debug APK lands in `android/app/build/outputs/apk/debug/app-debug.apk`.
 
-Default server address is `http://10.0.2.2:8080` (the host machine as seen from
-the emulator). The sign-in screen has a **Server address** field for a real
-device on your LAN; add that host to
-`android/app/src/main/res/xml/network_security_config.xml` as well, since the app
-refuses cleartext to unknown hosts.
+The default server is [Emigo staging](https://emigo-staging.sabithsalim22.workers.dev).
+Use **Server address** on the sign-in screen to select another HTTPS deployment.
+For local development from an emulator, enter `http://10.0.2.2:8080` in a debug
+build.
+
+See [the development guide](docs/DEVELOPMENT.md#4-cloudflare-staging) for the
+Cloudflare build, local D1 and R2 testing, and staging deployment.
 
 ## Tests
 

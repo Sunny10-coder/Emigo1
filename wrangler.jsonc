@@ -1,17 +1,14 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "emigo-staging",
-  "main": ".output/server/index.mjs",
+  "account_id": "036e3c2d768fc0b4c78b9dc7753ab107",
+  "main": "@tanstack/react-start/server-entry",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
 
-  // Built by `npm run build:cloudflare` (nitro `cloudflare_module` preset).
-  "assets": {
-    "directory": ".output/public",
-    "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
-  },
+  "workers_dev": true,
+  "preview_urls": false,
 
   // Every row the app reads or writes lives in D1 (see migrations/d1/).
   "d1_databases": [
@@ -32,11 +29,11 @@
     }
   ],
 
-  // Non-secret configuration. Secrets (BETTER_AUTH_SECRET, AUTH_BROKER_*)
-  // are set with `wrangler secret put`, never committed.
+  // Set BETTER_AUTH_SECRET as a Worker secret before exposing the app.
   "vars": {
     "DB_BACKEND": "d1",
     "MEDIA_DRIVER": "r2",
-    "APP_ENV": "staging"
+    "APP_ENV": "staging",
+    "BETTER_AUTH_URL": "https://emigo-staging.sabithsalim22.workers.dev"
   }
 }

@@ -6,8 +6,7 @@
  * partner before calling `get`. The bucket itself is never public: no `r2.dev`
  * host, no custom domain, no signed URLs are handed to clients.
  *
- * The binding is injected per isolate (`setR2Binding`) or read from the
- * `cloudflare:workers` env.
+ * The binding comes from the Worker environment.
  */
 import { isSafeKey, MediaConfigError } from "./contract";
 import type { MediaStore } from "./contract";
@@ -22,25 +21,11 @@ export interface R2Bucket {
   delete(key: string): Promise<unknown>;
 }
 
-const globalRef = globalThis as typeof globalThis & { __emigoR2__?: R2Bucket };
-
-export function setR2Binding(bucket: R2Bucket): void {
-  globalRef.__emigoR2__ = bucket;
-}
-
 async function bucket(): Promise<R2Bucket> {
-  if (globalRef.__emigoR2__) return globalRef.__emigoR2__;
-  try {
-    // Present only inside the Workers runtime; bundled as external there.
-    const mod = (await import(/* @vite-ignore */ "cloudflare:workers")) as unknown as {
-      env?: { MEDIA?: R2Bucket };
-    };
-    if (mod.env?.MEDIA) {
-      globalRef.__emigoR2__ = mod.env.MEDIA;
-      return mod.env.MEDIA;
-    }
-  } catch {
-    // Not running on Workers — fall through to a clear configuration error.
+  if (import.meta.env.VITE_EMIGO_WORKER) {
+    const { env } = await import("cloudflare:workers");
+    const binding = env.MEDIA as R2Bucket | undefined;
+    if (binding) return binding;
   }
   throw new MediaConfigError(
     "MEDIA_DRIVER=r2 needs the MEDIA R2 binding (wrangler.jsonc → r2_buckets).",

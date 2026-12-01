@@ -11,5 +11,9 @@ android/build/
 *.keystore
 *.apk
 .vercel/
+.wrangler/
+.dev.vars
+.dev.vars.*
+/dist/
 screenshots/smoke*.png
 screenshots/smoke*.json

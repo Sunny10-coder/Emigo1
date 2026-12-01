@@ -97,11 +97,11 @@ function Login() {
         {mode === "up" ? "Already have an account? Sign in" : "New here? Create an account"}
       </button>
       <p className="mt-3 text-xs leading-5 text-muted">
-        Password reset email isn’t available. If you lose a password, sign in with Google or X
-        on a new account. Email addresses are stored but not confirmed by mail.
+        Password reset and email verification are unavailable.
       </p>
-      <div className="my-8 h-px bg-line" />
-      <div className="space-y-3">
+      {!import.meta.env.VITE_EMIGO_WORKER && <>
+        <div className="my-8 h-px bg-line" />
+        <div className="space-y-3">
         {GROK_PROVIDERS.map((provider) => (
           <button
             key={provider.providerId}
@@ -112,7 +112,8 @@ function Login() {
             Continue with {provider.label}
           </button>
         ))}
-      </div>
+        </div>
+      </>}
     </main>
   );
 }
