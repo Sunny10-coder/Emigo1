@@ -403,6 +403,175 @@ async function main() {
   });
   check("future start date rejected", futureDate.status === 400, `got ${futureDate.status}`);
 
+  // ── 8c. the shared dashboard (Together) ──────────────────────────────────
+  const together = await call("/api/v1/together", { token: carol.token });
+  check(
+    "dashboard loads for the paired user",
+    together.status === 200 && together.data.partner?.userId === dave.id,
+    JSON.stringify(together.data),
+  );
+  check(
+    "dashboard reports days together and today's question",
+    together.data.daysTogether > 0 &&
+      typeof together.data.question?.prompt === "string" &&
+      together.data.question.prompt.length > 0,
+  );
+  check(
+    "nobody has checked in yet",
+    together.data.checkIn?.checkedInToday === false &&
+      together.data.checkIn?.mine === null &&
+      together.data.checkIn?.streak === 0,
+  );
+
+  const strangerTogether = await call("/api/v1/together", { token: eve.token });
+  check("an unpaired account has no dashboard", strangerTogether.status === 409, `got ${strangerTogether.status}`);
+
+  const badTogetherMood = await call("/api/v1/together/checkins", {
+    token: carol.token,
+    method: "POST",
+    body: { mood: "not-a-mood" },
+  });
+  check("invalid check-in mood rejected", badTogetherMood.status === 400, `got ${badTogetherMood.status}`);
+
+  const checkedIn = await call("/api/v1/together/checkins", {
+    token: carol.token,
+    method: "POST",
+    body: { mood: "radiant", note: "Spring sunshine on the balcony" },
+  });
+  check(
+    "check-in saved for today",
+    checkedIn.status === 200 &&
+      checkedIn.data.checkIn?.mine?.mood === "radiant" &&
+      checkedIn.data.checkIn?.checkedInToday === true,
+    JSON.stringify(checkedIn.data?.checkIn),
+  );
+
+  const daveDashboard = await call("/api/v1/together", { token: dave.token });
+  check(
+    "partner sees the check-in",
+    daveDashboard.data.checkIn?.theirs?.mood === "radiant" &&
+      daveDashboard.data.checkIn?.theirs?.note === "Spring sunshine on the balcony",
+    JSON.stringify(daveDashboard.data?.checkIn),
+  );
+  check("one-sided check-in keeps the streak at zero", daveDashboard.data.checkIn?.streak === 0);
+
+  const daveCheckedIn = await call("/api/v1/together/checkins", {
+    token: dave.token,
+    method: "POST",
+    body: { mood: "good" },
+  });
+  check("both check-ins make a streak", daveCheckedIn.data.checkIn?.streak === 1, JSON.stringify(daveCheckedIn.data?.checkIn));
+
+  const taskAdded = await call("/api/v1/together/tasks", {
+    token: dave.token,
+    method: "POST",
+    body: { title: "Book the train for the 14th" },
+  });
+  const taskId = taskAdded.data?.tasks?.[0]?.id;
+  check(
+    "shared to-do added",
+    taskAdded.status === 201 &&
+      taskAdded.data.tasks.some((t) => t.title === "Book the train for the 14th" && t.done === false),
+    JSON.stringify(taskAdded.data?.tasks),
+  );
+
+  const shortTask = await call("/api/v1/together/tasks", {
+    token: dave.token,
+    method: "POST",
+    body: { title: "x" },
+  });
+  check("too-short to-do rejected", shortTask.status === 400, `got ${shortTask.status}`);
+
+  const strangerTask = await call(`/api/v1/together/tasks/${taskId}`, {
+    token: eve.token,
+    method: "POST",
+    body: { done: true },
+  });
+  check("an unpaired account cannot touch the to-do", strangerTask.status === 409, `got ${strangerTask.status}`);
+
+  const taskDone = await call(`/api/v1/together/tasks/${taskId}`, {
+    token: carol.token,
+    method: "PATCH",
+    body: { done: true },
+  });
+  check(
+    "partner can tick off a to-do they did not create",
+    taskDone.status === 200 && taskDone.data.tasks.find((t) => t.id === taskId)?.done === true,
+    JSON.stringify(taskDone.data?.tasks),
+  );
+
+  const datesSaved = await call("/api/v1/together/dates", {
+    token: carol.token,
+    method: "PUT",
+    body: {
+      meetingAt: new Date(Date.now() + 18 * 86_400_000).toISOString(),
+      meetingTitle: "Lisbon, finally",
+      occasionAt: "2026-12-24T10:00:00.000Z",
+      occasionTitle: "Christmas together",
+    },
+  });
+  check(
+    "reunion and occasion saved",
+    datesSaved.status === 200 &&
+      datesSaved.data.nextMeeting?.title === "Lisbon, finally" &&
+      datesSaved.data.nextMeeting?.days >= 17 &&
+      datesSaved.data.occasion?.title === "Christmas together",
+    JSON.stringify({ m: datesSaved.data?.nextMeeting, o: datesSaved.data?.occasion }),
+  );
+
+  const badDate = await call("/api/v1/together/dates", {
+    token: carol.token,
+    method: "PUT",
+    body: { meetingAt: "2999-01-01T00:00:00.000Z" },
+  });
+  check("a reunion beyond the horizon rejected", badDate.status === 400, `got ${badDate.status}`);
+
+  const daveAnswered = await call("/api/v1/together/answers", {
+    token: dave.token,
+    method: "POST",
+    body: { answer: "Sunday mornings." },
+  });
+  check("partner answers first", daveAnswered.status === 200, `got ${daveAnswered.status}`);
+
+  const carolBeforeAnswer = await call("/api/v1/together", { token: carol.token });
+  check(
+    "partner's answer stays hidden until you answer",
+    carolBeforeAnswer.data.question?.theirs === null,
+    JSON.stringify(carolBeforeAnswer.data?.question),
+  );
+
+  const answered = await call("/api/v1/together/answers", {
+    token: carol.token,
+    method: "POST",
+    body: { answer: "The way you say my name." },
+  });
+  check(
+    "today's question answered",
+    answered.status === 200 &&
+      answered.data.question?.mine === "The way you say my name." &&
+      answered.data.question?.theirs === "Sunday mornings.",
+    JSON.stringify(answered.data?.question),
+  );
+
+  const daveReadsAnswer = await call("/api/v1/together", { token: dave.token });
+  check("partner reads the answer", daveReadsAnswer.data.question?.theirs === "The way you say my name.");
+
+  const emptyAnswer = await call("/api/v1/together/answers", {
+    token: carol.token,
+    method: "POST",
+    body: { answer: "   " },
+  });
+  check("empty answer rejected", emptyAnswer.status === 400, `got ${emptyAnswer.status}`);
+
+  const taskRemoved = await call(`/api/v1/together/tasks/${taskId}`, {
+    token: dave.token,
+    method: "DELETE",
+  });
+  check(
+    "to-do removed",
+    taskRemoved.status === 200 && taskRemoved.data.tasks.every((t) => t.id !== taskId),
+  );
+
   // Shared access follows the pairing: revoke it and the partner loses media.
   const pairUpload = await fetch(`${BASE}/api/v1/media`, {
     method: "POST",
@@ -443,6 +612,20 @@ async function main() {
     "disconnected partner no longer sees the moment",
     carolMomentsAfter.data.items.every((m) => m.id !== pairMoment.data.id),
   );
+
+  const togetherAfterEnd = await call("/api/v1/together", { token: dave.token });
+  check(
+    "disconnect closes the shared dashboard",
+    togetherAfterEnd.status === 409 && togetherAfterEnd.data?.error?.code === "not_paired",
+    `${togetherAfterEnd.status} ${JSON.stringify(togetherAfterEnd.data)}`,
+  );
+
+  const checkInAfterEnd = await call("/api/v1/together/checkins", {
+    token: carol.token,
+    method: "POST",
+    body: { mood: "good" },
+  });
+  check("a former partner cannot write to the old dashboard", checkInAfterEnd.status === 409, `got ${checkInAfterEnd.status}`);
 
   const reInvite = await call("/api/v1/pair/invite", { token: carol.token, method: "POST" });
   check("a freed account can pair again", reInvite.status === 201, `got ${reInvite.status}`);

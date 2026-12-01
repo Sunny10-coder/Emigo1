@@ -73,7 +73,7 @@ export function HomeScreen({ bag }: { bag: Bag }) {
   if (empty) {
     return (
       <div className="pt-4 space-y-4">
-        {pairCard}
+        {paired ? null : pairCard}
         {together}
         <div className="relative overflow-hidden rounded-card">
           <div className="grid grid-cols-2">
@@ -101,7 +101,7 @@ export function HomeScreen({ bag }: { bag: Bag }) {
   }
   return (
     <div className="space-y-4 pt-4">
-      {pairCard}
+      {paired ? null : pairCard}
       {together}
       {banners.map((banner) => (
         <button

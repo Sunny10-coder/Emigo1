@@ -311,12 +311,16 @@ export async function loadTogether(sql: Sql, me: string): Promise<TogetherState>
         mine: row.user_id === me,
       }),
     ),
-    question: {
-      day: today,
-      prompt: promptFor(pair.linkId, today),
-      mine: answers.find((row) => row.user_id === me)?.answer ?? null,
-      theirs: answers.find((row) => row.user_id === pair.partnerId)?.answer ?? null,
-    },
+    question: (() => {
+      const mine = answers.find((row) => row.user_id === me)?.answer ?? null;
+      const theirs = answers.find((row) => row.user_id === pair.partnerId)?.answer ?? null;
+      return {
+        day: today,
+        prompt: promptFor(pair.linkId, today),
+        mine,
+        theirs: mine === null ? null : theirs,
+      };
+    })(),
     memories: memories.map(
       (row): TogetherMemory => ({
         id: num(row.id),
